@@ -1,0 +1,38 @@
+# TripAdvisor
+
+Spring Boot 4 + MyBatis + PostgreSQL 기반 관광지 서비스 (Java 27).
+
+## 구조
+```
+com.ultimate00s.tripadvisor
+├── common/error/            # ErrorCode, BusinessException, GlobalExceptionHandler
+└── place · member · review · trip/   # 바운디드 컨텍스트 (관광지 · 회원 · 리뷰 · 여행 일정)
+    ├── domain/
+    ├── application/
+    ├── infrastructure/persistence/   # MyBatis Mapper
+    ├── infrastructure/external/      # 외부 API ACL (place: data.go.kr)
+    ├── infrastructure/batch/         # place 만: data.go.kr → DB 적재 Spring Batch job
+    └── presentation/
+```
+
+## 레이어 의존 규칙
+- `presentation → application → domain ← infrastructure`
+- domain 은 Spring · MyBatis 를 import 하지 않는다.
+- external 은 data.go.kr 응답 DTO 를 밖으로 내보내지 않고 도메인 모델로 변환한다.
+- persistence 는 domain 의 Repository 인터페이스를 MyBatis Mapper 로 구현한다.
+
+## 로컬 실행
+```
+cp .env.example .env && docker compose up --build
+curl localhost:8080/actuator/health
+```
+
+## 테스트
+Docker 가 필요하다 (Testcontainers 가 PostgreSQL 을 띄운다). JDK 27 환경에서:
+```
+./mvnw -B verify
+```
+
+## Java 버전 올리기
+1. `pom.xml` 의 `<java.version>` 을 바꾼다.
+2. `Dockerfile` 의 `ARG JAVA_VERSION` 을 같은 값으로 바꾼다 (테스트용 maven 컨테이너 태그도 맞춘다).

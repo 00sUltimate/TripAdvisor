@@ -1,0 +1,36 @@
+package com.ultimate00s.tripadvisor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+@SpringBootTest
+@Testcontainers
+class TripAdvisorApplicationTests {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
+
+    @Autowired
+    DataSource dataSource;
+
+    @Test
+    void contextLoadsAndAllMigrationsSucceed() {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        Integer failed = jdbc.queryForObject(
+                "select count(*) from flyway_schema_history where not success", Integer.class);
+        assertThat(failed).isZero();
+        // V2 (Spring Batch 메타데이터) 가 실제로 적용됐는지 확인한다.
+        assertThat(jdbc.queryForObject("select to_regclass('batch_job_instance')::text", String.class))
+                .isEqualTo("batch_job_instance");
+    }
+}
