@@ -16,6 +16,10 @@ spring:
     deserialization:
       # 정수 필드 (리뷰 별점 등) 에 3.5 가 오면 3 으로 잘라 받지 않고 400 으로 거부한다
       accept-float-as-int: false
+    mapper:
+      # 숫자 필드의 문자열 ("3", "") 과 날짜 필드의 정수 (epoch day) · 빈 문자열을 바꿔 받지 않고 400 으로 거부한다.
+      # 문자열 필드에 숫자가 오는 반대 방향은 common/config/JacksonConfig 가 막는다.
+      allow-coercion-of-scalars: false
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml

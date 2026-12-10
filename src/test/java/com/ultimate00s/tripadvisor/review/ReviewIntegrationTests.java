@@ -138,6 +138,13 @@ class ReviewIntegrationTests {
                 "{\"rating\":3,\"content\":\"" + "a".repeat(1001) + "\"}",
                 "{\"rating\":3,\"content\":\"" + EMOJI.repeat(1001) + "\"}",
                 "{\"rating\":3,\"content\":\"a\\u0000b\"}",
+                "{\"rating\":3,\"content\":\"a\\ud800b\"}",
+                "{\"rating\":3,\"content\":\"a\\udc00b\"}",
+                "{\"rating\":3,\"content\":\"a\\ude00\\ud83d\"}",
+                "{\"rating\":\"3\",\"content\":\"x\"}",
+                "{\"rating\":true,\"content\":\"x\"}",
+                "{\"rating\":3,\"content\":123}",
+                "{\"rating\":3,\"content\":true}",
                 "{not json",
         };
         for (String body : bodies) {
@@ -262,7 +269,9 @@ class ReviewIntegrationTests {
         long reviewId = createdId(create(alice, placeId, "{\"rating\":2,\"content\":\"x\"}"));
         for (String body : new String[] {"{}", "{\"rating\":null,\"content\":null}", "{\"rating\":0}",
                 "{\"rating\":6}", "{\"content\":\"  \"}", "{\"content\":\"" + "a".repeat(1001) + "\"}",
-                "{\"content\":\"" + EMOJI.repeat(1001) + "\"}", "{\"content\":\"a\\u0000b\"}"}) {
+                "{\"content\":\"" + EMOJI.repeat(1001) + "\"}", "{\"content\":\"a\\u0000b\"}",
+                "{\"content\":\"a\\ud800\"}", "{\"content\":\"\\udc00b\"}", "{\"rating\":\"3\"}", "{\"content\":1}",
+                "{\"content\":false}"}) {
             expectError(update(alice, reviewId, body), 400, "ERR_INVALID_INPUT");
         }
         assertStats(placeId, 1, 2);

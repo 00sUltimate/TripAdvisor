@@ -2,6 +2,7 @@ package com.ultimate00s.tripadvisor.review.presentation;
 
 import com.ultimate00s.tripadvisor.common.error.BusinessException;
 import com.ultimate00s.tripadvisor.common.error.ErrorCode;
+import com.ultimate00s.tripadvisor.common.validation.InputText;
 import com.ultimate00s.tripadvisor.review.application.ReviewPage;
 import com.ultimate00s.tripadvisor.review.application.ReviewService;
 import com.ultimate00s.tripadvisor.review.domain.Review;
@@ -66,12 +67,6 @@ public class ReviewController {
         reviewService.delete(reviewId, Long.valueOf(jwt.getSubject()));
     }
 
-    // DB VARCHAR(1000) 은 코드 포인트 기준이라 UTF-16 단위인 @Size 대신 직접 센다. NUL 은 PostgreSQL 이 거부한다.
-    static boolean isValidContent(String content) {
-        int length = content.codePointCount(0, content.length());
-        return length >= 1 && length <= CONTENT_MAX_LENGTH && content.indexOf('\0') < 0;
-    }
-
     /** content 는 앞뒤 공백을 걷어낸 뒤 검증한다 (공백만인 내용은 빈 문자열이 되어 거부). */
     public record CreateReviewRequest(@NotNull @Min(1) @Max(5) Integer rating, @NotNull String content) {
 
@@ -79,9 +74,9 @@ public class ReviewController {
             content = content == null ? null : content.strip();
         }
 
-        @AssertTrue(message = "content must be 1 to 1000 characters without NUL")
+        @AssertTrue(message = "content must be 1 to 1000 characters without NUL or unpaired surrogates")
         public boolean isContentValid() {
-            return content == null || isValidContent(content);
+            return content == null || InputText.isValidText(content, CONTENT_MAX_LENGTH);
         }
     }
 
@@ -92,9 +87,9 @@ public class ReviewController {
             content = content == null ? null : content.strip();
         }
 
-        @AssertTrue(message = "content must be 1 to 1000 characters without NUL")
+        @AssertTrue(message = "content must be 1 to 1000 characters without NUL or unpaired surrogates")
         public boolean isContentValid() {
-            return content == null || isValidContent(content);
+            return content == null || InputText.isValidText(content, CONTENT_MAX_LENGTH);
         }
     }
 }
