@@ -1,5 +1,6 @@
 package com.ultimate00s.tripadvisor.trip.presentation;
 
+import com.ultimate00s.tripadvisor.common.validation.InputText;
 import com.ultimate00s.tripadvisor.trip.application.AddedItem;
 import com.ultimate00s.tripadvisor.trip.application.PlanDetail;
 import com.ultimate00s.tripadvisor.trip.application.PlanInput;
@@ -77,12 +78,6 @@ public class TripController {
         return Long.valueOf(jwt.getSubject());
     }
 
-    // DB VARCHAR 는 코드 포인트 기준이라 UTF-16 단위인 @Size 대신 직접 센다. NUL 은 PostgreSQL 이 거부한다.
-    static boolean isValidText(String text, int maxLength) {
-        int length = text.codePointCount(0, text.length());
-        return length >= 1 && length <= maxLength && text.indexOf('\0') < 0;
-    }
-
     static boolean isSupportedDate(LocalDate date) {
         return date == null || (date.getYear() >= MIN_YEAR && date.getYear() <= MAX_YEAR);
     }
@@ -105,9 +100,9 @@ public class TripController {
             title = title == null ? null : title.strip();
         }
 
-        @AssertTrue(message = "title must be 1 to 100 characters without NUL")
+        @AssertTrue(message = "title must be 1 to 100 characters without NUL or unpaired surrogates")
         public boolean isTitleValid() {
-            return title == null || isValidText(title, TITLE_MAX_LENGTH);
+            return title == null || InputText.isValidText(title, TITLE_MAX_LENGTH);
         }
 
         // ISO 형식은 ±연도를 9자리까지 받지만 PostgreSQL date 범위 밖이거나 infinity 로 바뀌어 500 이 된다.
@@ -134,9 +129,9 @@ public class TripController {
             memo = normalizeMemo(memo);
         }
 
-        @AssertTrue(message = "memo must be at most 200 characters without NUL")
+        @AssertTrue(message = "memo must be at most 200 characters without NUL or unpaired surrogates")
         public boolean isMemoValid() {
-            return memo == null || isValidText(memo, MEMO_MAX_LENGTH);
+            return memo == null || InputText.isValidText(memo, MEMO_MAX_LENGTH);
         }
     }
 
@@ -146,9 +141,9 @@ public class TripController {
             memo = normalizeMemo(memo);
         }
 
-        @AssertTrue(message = "memo must be at most 200 characters without NUL")
+        @AssertTrue(message = "memo must be at most 200 characters without NUL or unpaired surrogates")
         public boolean isMemoValid() {
-            return memo == null || isValidText(memo, MEMO_MAX_LENGTH);
+            return memo == null || InputText.isValidText(memo, MEMO_MAX_LENGTH);
         }
     }
 }

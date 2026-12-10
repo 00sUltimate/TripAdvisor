@@ -67,6 +67,8 @@ class AuthIntegrationTests {
     static final String ADMIN_PASSWORD = "admin-password-1";
     static final String PASSWORD = "password-123";
     static final AtomicInteger SEQ = new AtomicInteger();
+    // JSON 이스케이프 그대로 본문에 넣는다: NUL, 짝 없는 high · low surrogate.
+    static final List<String> MALFORMED_TEXT = List.of("\\u0000", "\\ud800", "\\udc00");
 
     @Container
     @ServiceConnection
@@ -127,7 +129,7 @@ class AuthIntegrationTests {
 
     @Test
     void invalidSignupInputReturns400() throws Exception {
-        String[] bodies = {
+        List<String> bodies = new ArrayList<>(List.of(
                 "{\"email\":\"not-an-email\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"short\",\"nickname\":\"n\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + "p".repeat(65) + "\",\"nickname\":\"n\"}",
@@ -135,10 +137,44 @@ class AuthIntegrationTests {
                 "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"" + "n".repeat(31) + "\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + "가".repeat(30) + "\",\"nickname\":\"n\"}",
                 "{not json",
-        };
+                // 문자열 필드에 숫자 · 불리언은 문자열로 바꿔 받지 않는다.
+                "{\"email\":1,\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}",
+                "{\"email\":\"a@example.com\",\"password\":12345678,\"nickname\":\"n\"}",
+                "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":1}",
+                "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":true}"));
+        for (String bad : MALFORMED_TEXT) {
+            bodies.add("{\"email\":\"a" + bad + "@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}");
+            bodies.add("{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + bad + "\",\"nickname\":\"n\"}");
+            bodies.add("{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"n" + bad + "\"}");
+        }
         for (String body : bodies) {
             expectError(mockMvc.perform(json(post("/api/v1/members"), body)), 400, "ERR_INVALID_INPUT");
         }
+        assertThat(jdbc.queryForObject("select count(*) from member where email = 'a@example.com'", Integer.class))
+                .isZero();
+    }
+
+    // 형식 위반은 인증 판정보다 먼저라 401 이 아니라 400 이다. 실제 계정의 이메일 · 비밀번호에 붙여도 같다.
+    @Test
+    void malformedLoginOrRefreshInputReturns400NotUnauthorized() throws Exception {
+        String email = signup();
+        List<String> bodies = new ArrayList<>(List.of(
+                "{\"email\":1,\"password\":\"" + PASSWORD + "\"}",
+                "{\"email\":\"" + email + "\",\"password\":12345678}",
+                "{\"email\":\"" + email + "\",\"password\":true}"));
+        for (String bad : MALFORMED_TEXT) {
+            bodies.add(loginBody(email + bad, PASSWORD));
+            bodies.add(loginBody(email, PASSWORD + bad));
+        }
+        for (String body : bodies) {
+            expectError(mockMvc.perform(json(post("/api/v1/auth/login"), body)), 400, "ERR_INVALID_INPUT");
+        }
+        String refreshToken = JsonPath.read(login(email), "$.refreshToken");
+        for (String bad : MALFORMED_TEXT) {
+            expectError(mockMvc.perform(json(post("/api/v1/auth/refresh"), refreshBody(refreshToken + bad))),
+                    400, "ERR_INVALID_INPUT");
+        }
+        expectError(mockMvc.perform(json(post("/api/v1/auth/refresh"), "{\"refreshToken\":1}")), 400, "ERR_INVALID_INPUT");
     }
 
     @Test

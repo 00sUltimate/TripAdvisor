@@ -1,9 +1,11 @@
 package com.ultimate00s.tripadvisor.member.presentation;
 
+import com.ultimate00s.tripadvisor.common.validation.InputText;
 import com.ultimate00s.tripadvisor.member.application.MemberService;
 import com.ultimate00s.tripadvisor.member.domain.Member;
 import com.ultimate00s.tripadvisor.member.domain.Role;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -48,6 +50,14 @@ public class MemberController {
 
         public SignupRequest {
             email = Member.normalizeEmail(email);
+        }
+
+        // 비밀번호는 bcrypt 전에 거른다. NUL 이 든 닉네임은 그대로 두면 DB 저장에서 500 이 된다.
+        @AssertTrue(message = "email, password and nickname must not contain NUL or unpaired surrogates")
+        public boolean isTextWellFormed() {
+            return (email == null || InputText.isWellFormed(email))
+                    && (password == null || InputText.isWellFormed(password))
+                    && (nickname == null || InputText.isWellFormed(nickname));
         }
     }
 
