@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ultimate00s.tripadvisor.member.infrastructure.persistence.RefreshTokenMapper">
+
+    <insert id="insert">
+        INSERT INTO refresh_token (member_id, token_hash, expires_at)
+        VALUES (#{memberId}, #{tokenHash}, #{expiresAt})
+    </insert>
+
+    <select id="findByHashForUpdate" resultType="com.ultimate00s.tripadvisor.member.domain.RefreshToken"
+            flushCache="true" useCache="false">
+        SELECT refresh_token_id, member_id, token_hash, expires_at, revoked_at
+        FROM refresh_token
+        WHERE token_hash = #{tokenHash}
+        FOR UPDATE
+    </select>
+
+    <update id="revoke">
+        UPDATE refresh_token SET revoked_at = #{revokedAt}
+        WHERE refresh_token_id = #{refreshTokenId} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeAllByMemberId">
+        UPDATE refresh_token SET revoked_at = #{revokedAt}
+        WHERE member_id = #{memberId} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeByHashAndMemberId">
+        UPDATE refresh_token SET revoked_at = #{revokedAt}
+        WHERE token_hash = #{tokenHash} AND member_id = #{memberId} AND revoked_at IS NULL
+    </update>
+</mapper>

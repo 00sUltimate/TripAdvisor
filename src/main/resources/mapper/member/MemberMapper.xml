@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ultimate00s.tripadvisor.member.infrastructure.persistence.MemberMapper">
+
+    <!-- 불변 record 라 useGeneratedKeys 대신 RETURNING 으로 키를 받는다 -->
+    <select id="insert" resultType="long" flushCache="true">
+        INSERT INTO member (email, password_hash, nickname, role)
+        VALUES (#{email}, #{passwordHash}, #{nickname}, #{role})
+        RETURNING member_id
+    </select>
+
+    <select id="findByEmail" resultType="com.ultimate00s.tripadvisor.member.domain.Member">
+        SELECT member_id, email, password_hash, nickname, role
+        FROM member
+        WHERE email = #{email}
+    </select>
+
+    <select id="findById" resultType="com.ultimate00s.tripadvisor.member.domain.Member">
+        SELECT member_id, email, password_hash, nickname, role
+        FROM member
+        WHERE member_id = #{memberId}
+    </select>
+</mapper>
