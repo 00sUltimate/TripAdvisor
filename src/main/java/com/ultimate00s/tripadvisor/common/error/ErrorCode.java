@@ -9,9 +9,13 @@ public enum ErrorCode {
     ERR_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
     ERR_INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "Invalid refresh token"),
     ERR_FORBIDDEN(HttpStatus.FORBIDDEN, "Access denied"),
+    ERR_REVIEW_FORBIDDEN(HttpStatus.FORBIDDEN, "Only the author can modify this review"),
     ERR_NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
+    ERR_PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "Place not found"),
+    ERR_REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, "Review not found"),
     ERR_METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
     ERR_EMAIL_DUPLICATED(HttpStatus.CONFLICT, "Email already registered"),
+    ERR_REVIEW_DUPLICATED(HttpStatus.CONFLICT, "Review already exists for this place"),
     ERR_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
 
     private final HttpStatus status;
