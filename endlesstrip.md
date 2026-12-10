@@ -4,9 +4,9 @@
 >
 > **작성 원칙**: 요구사항 변경 또는 구현 중 스펙 누락이 발견되면 코드를 바로 고치지 않고 본 문서를 먼저 수정(Spec-First)한 뒤 구현에 반영합니다.
 >
-> **문서 상태**: `Draft (AI 명세 리뷰 2회 반영, 팀 합의 대기)` · 최종 수정일: 2026-12-10
+> **문서 상태**: `Draft (AI 명세 리뷰 2회 · 팀 결정 반영)` · 최종 수정일: 2026-12-10
 >
-> **표기**: `[가정]` 은 팀 합의 전 임시로 정한 값입니다. 합의되면 표기를 지우고 확정합니다. 팀이 정해야 하는 항목은 `5-1` 에 모았습니다.
+> **표기**: `[가정]` 은 팀 합의 전 임시로 정한 값입니다. 합의되면 표기를 지우고 확정합니다. 팀 결정 내용과 남은 미결 항목은 `5-1` 에 모았습니다.
 
 ---
 
@@ -25,7 +25,8 @@
   1. **여행 서비스**: 한국관광공사 TourAPI 관광지 데이터를 Spring Batch 로 적재하고, 카카오맵 위에서 탐색 · 리뷰 · 여행 일정 기능을 제공합니다.
   2. **AIOps Agent**: Prometheus 리소스 지표와 ALB 트래픽 라우팅 지표를 종합하는 결정적 알고리즘이 임계값 초과를 감지합니다. **임계값을 넘은 대상에 대해서만** AI 를 트리거합니다. AI 는 최적화 여부와 방향 (오토 스케일링 · DB 락다운) 을 판단하고, 가드레일을 통과한 조치만 인프라에 적용합니다. 적용 대상 서비스는 허용 목록 (`1-9`) 으로 제한합니다.
   3. **비용 절감**: 관리형 서비스 대신 EC2 자체 운영 (NAT · DB · 캐시 · 커넥션 풀러 · 모니터링 · AI) 으로 고정 비용을 낮춥니다. AI 는 상시 호출하지 않고 임계값 초과 시에만 호출합니다.
-- **프로젝트 기간**: `[가정]` 4주 (2026-12-10 ~ 2027-01-06, 주말 · 2026-12-25 · 2027-01-01 제외 18 영업일), 2인 팀 (BE·AIOps 1명, FE·Infra 1명)
+- **프로젝트 기간**: 2026-12-10 시작, 고정 마감 없이 빠르게 진행합니다. 목표 일정은 `6` 장 (주말 · 공휴일 제외 영업일 기준)
+- **팀**: 2인 (jiho · juhyun) 공동 작업, 역할 구분 없음
 
 ### 0-1. 페르소나 및 핵심 시나리오
 
@@ -83,12 +84,12 @@
 | 번호 | 분류 | 요구사항명 | 요구사항 상세 | 우선순위 |
 | :---: | :--- | :--- | :--- | :---: |
 | `NF1` | 정확성 | 공공데이터 정확성 | TourAPI 원본 식별자 (`contentid`) 를 그대로 키로 쓰고, 배치는 변경분만 갱신 (`areaBasedSyncList2` · `modifiedtime` 기준). 비공개 전환 항목은 삭제하지 않고 `is_visible=false`. 적재 실패 건은 건너뛰지 않고 실패 기록 | `[Must]` |
-| `NF2` | 가용성 | 서비스 가용성 · 복구 목표 | 서비스 API 월 가용성 `[가정]` 99.5% (계획 점검 제외). WAS 최소 2 태스크 유지, 스케일 인으로도 최소치 미만 불가. AIOps Agent 장애 시에도 서비스는 마지막 용량으로 계속 동작 (Fail-Static), 조치는 수동 런북 (Bastion). 자체 운영 DB 복구 목표 `[가정]`: PostgreSQL RPO 15분 (WAL 아카이브 → S3) · RTO 1시간, MongoDB (AIOps 감사) RPO 24시간 (일 1회 백업) · RTO 1시간. Redis 는 재생성 가능한 데이터만 둠 (RPO 해당 없음) | `[Must]` |
+| `NF2` | 가용성 | 서비스 가용성 · 복구 목표 | 서비스 API 월 가용성 `[가정]` 99.5% (계획 점검 제외). WAS 최소 2 태스크 유지, 스케일 인으로도 최소치 미만 불가. AIOps Agent 장애 시에도 서비스는 마지막 용량으로 계속 동작 (Fail-Static), 조치는 수동 런북 (Bastion). DB 계층 TCP 프록시 Nginx 는 단일 장애점이므로 EC2 auto-recovery 로 복구 (`4-0`). 자체 운영 DB 복구 목표 `[가정]`: PostgreSQL RPO 15분 (WAL 아카이브 → S3) · RTO 1시간, MongoDB (AIOps 감사) RPO 24시간 (일 1회 백업) · RTO 1시간. Redis 는 재생성 가능한 데이터만 둠 (RPO 해당 없음) | `[Must]` |
 | `NF3` | 효율성 | 응답성 | 평상 부하에서 조회 API p95 500ms 이내 | `[Must]` |
 | `NF4` | 효율성 | AIOps 반응 시간 | 임계값 초과 감지 → AI 판단 완료 30초 이내 → (승인이 필요 없는 결정에 한해) 실행 시작 60초 이내. AI 30초 초과 시 결정적 기본 정책으로 대체 | `[Must]` |
 | `NF5` | 안전성 | 실행 범위 통제 | 허용 대상 · 허용 조치 · 범위 밖 실행 0건. 모든 결정 · 실행 · 롤백을 감사 로그에 100% 기록. 감사 기록 저장이 실패하면 실행하지 않음 (fail-closed) | `[Must]` |
 | `NF6` | 비용 | 비용 효율 | 표시된 구성요소는 관리형 서비스 대신 EC2 자체 운영. AI 호출은 시간당 상한 (`[가정]` 20회) 과 이벤트 중복 제거로 제한 | `[Must]` |
-| `NF7` | 보안 | 접근 통제 | 앱 · DB · AI 는 Private subnet, 운영 접근은 Bastion 경유만. 비밀값 (JWT 서명키 · 웹훅 토큰 · DB 비밀번호 · LLM 키) 은 SSM Parameter Store, Agent IAM 은 허용 조치만 가능한 최소 권한. `/internal/*` 경로는 ALB 에 노출하지 않음 | `[Must]` |
+| `NF7` | 보안 | 접근 통제 | 앱 · DB · AI 는 Private subnet, 운영 접근은 Bastion 경유만. 비밀값 (JWT 서명키 · 웹훅 토큰 · DB 비밀번호 · LLM 키) 은 SSM Parameter Store, Agent IAM 은 허용 조치만 가능한 최소 권한. `/internal/*` 경로는 ALB 에 노출하지 않음. 외부 LLM API 로 보내는 입력 (인프라 지표 포함, NAT 경유) 에서는 전송 전 비밀값 · 식별 정보 (회원 정보 · 내부 호스트명 · IP · 키) 를 제외 | `[Must]` |
 | `NF8` | 관측성 | 추적 가능성 | 모든 AIOps 결정은 AI 입력 원문 (비밀값 제외) · AI 출력 · 가드레일 판정 · 실행 결과를 함께 저장하고 Grafana 주석으로 표시 | `[Should]` |
 | `NF9` | UX | 사용자 편의성 | 사전 지식 없이 지도 · 목록만으로 탐색 가능. DB 락다운 L2 중 쓰기 차단 시 사용자에게 재시도 안내 | `[Should]` |
 
@@ -235,7 +236,7 @@
 
 #### 감지 알고리즘
 1. **수집** (`A01`): Prometheus 가 15초 주기로 수집합니다.
-   - 대상: node_exporter (EC2), postgres_exporter, pgbouncer_exporter, redis_exporter, mongodb_exporter, WAS Micrometer `/actuator/prometheus` (`micrometer-registry-prometheus`).
+   - 대상: node_exporter (EC2), postgres_exporter, pgbouncer_exporter, redis_exporter, mongodb_exporter, nginx exporter (Nginx `stub_status`), WAS Micrometer `/actuator/prometheus` (`micrometer-registry-prometheus`).
    - WAS 는 ECS Fargate 태스크라 node_exporter 를 둘 수 없습니다. Prometheus 는 WAS 태스크를 Cloud Map DNS 서비스 탐색 (`[가정]`, ECS 서비스 검색 등록) 으로 찾아 각 태스크의 Micrometer 엔드포인트를 수집합니다. **WAS 판정의 주 지표는 Micrometer (15초)** 입니다.
    - CloudWatch 지표는 cloudwatch_exporter 로 1분 주기로 가져옵니다: ALB 타깃 그룹별 `RequestCount`, `RequestCountPerTarget`, `TargetResponseTime`, `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count`, `HealthyHostCount`, 그리고 WAS CPU 출처인 `AWS/ECS` `CPUUtilization` (서비스 단위).
 2. **후보 감지 (Prometheus)**: Prometheus 알림 규칙에는 정책과 무관한 **고정 "후보 감지" 규칙** 만 둡니다. 후보 규칙 값은 정책이 허용하는 임계값 하한보다 낮게 두어 (`[가정]`) 정책 임계값을 넘는 상황을 놓치지 않게 합니다. 후보 알림은 Alertmanager 웹훅으로 Agent 에 전달됩니다.
@@ -248,7 +249,7 @@
    - 같은 대상에 `OPEN` 이벤트가 있음 → 기존 이벤트에 병합 (중복 제거)
    - 쿨다운 중 (스케일 아웃 후 5분, 스케일 인 후 15분, 락다운 단계 변경 후 3분) → 이벤트 `SUPPRESSED`
    - 활성 결정이 있음 (전역 뮤텍스, `1-9`) → 이벤트 `SUPPRESSED`
-   - 감지 대상이 알림 전용 (Redis) → 운영자 알림만, AI 트리거 없음
+   - 감지 대상이 알림 전용 (Redis · Nginx) → 운영자 알림만, AI 트리거 없음
 5. **트리거**: 억제되지 않은 이벤트만 AI 판단 (`A03`) 을 요청합니다. 요청에는 해당 대상의 최근 15분 지표, ALB 타깃 그룹 지표, 최근 실행 이력, 아래 매핑표의 허용 조치 목록을 묶어 보냅니다. 시간당 AI 호출 상한을 넘으면 AI 없이 결정적 기본 정책 (`1-9`) 으로 결정합니다.
 
 | 대상 | 지표 (출처) | 임계값 `[가정]` (정책 v1 기본값) | 지속 | 등급 | 점수 반영 |
@@ -263,6 +264,7 @@
 | PostgreSQL | 락 대기 세션 수 (postgres_exporter) | > 10 | 1분 | critical | 확대 |
 | PgBouncer | 대기 클라이언트 `cl_waiting > 0` 이고 평균 대기 > 100ms (pgbouncer_exporter) | boolean | 1분 | warning | 점수 제외 (조건으로만) |
 | Redis | 메모리 사용률 (redis_exporter) | > 80% | 5분 | warning | **알림 전용** (AI 트리거 제외) |
+| Nginx (DB 프록시) | exporter `up == 0` 또는 node_exporter 수집 실패 | boolean | 1분 | critical | **알림 전용** (AI 트리거 제외) |
 
 #### 감지 대상 → 조치 대상 매핑
 
@@ -272,9 +274,10 @@
 | `postgres:main` | `db:lockdown` | `DB_LOCKDOWN` (`level` 1~3), `DB_LOCKDOWN_RELEASE`, `NO_ACTION` |
 | `pgbouncer:main` | `db:lockdown` | `DB_LOCKDOWN` (`level` 1~3), `DB_LOCKDOWN_RELEASE`, `NO_ACTION` |
 | `redis:main` | 없음 | 알림 전용 |
+| `nginx:db-proxy` | 없음 | 알림 전용 (AIOps 최적화 대상 아님) |
 
 - 락다운은 단계마다 대상을 나누지 않고 단일 대상 `db:lockdown` 에 `level` 파라미터로 표현합니다.
-- `SCALE_IN` 은 `A10` 을 구현하기 전까지 허용 조치 목록에서 뺍니다 (WBS `6-4` 버퍼 이후).
+- `SCALE_IN` 은 `A10` 을 구현하기 전까지 허용 조치 목록에서 뺍니다 (WBS `7.1`).
 - Redis 의 앱 용도는 두 가지로 한정합니다: 앱 쓰기 모드 플래그 (`L2`), 관광지 목록 조회 캐시 (`F02`).
 
 #### 이벤트 수명주기 (`aiops_events.status`)
@@ -309,9 +312,9 @@
 ### 1-9. 핵심 기능 상세 명세: `[A03]` AI 최적화 판단 + `[A04]` 가드레일 `[Must]`
 
 - **대상 액터**: 시스템 (AIOps Agent, Private subnet 의 EC2), 외부 LLM API
-- **관련 API**: 내부 호출. AI 모델은 외부 LLM API 를 NAT 경유로 호출 (`[가정]`, LLM 위치는 `5-1` 팀 결정 필요, 모델 선정은 WBS `1.3`)
+- **관련 API**: 내부 호출. AI 모델은 외부 LLM API 를 NAT 경유로 호출 (`5-1` 결정, 전송 규칙은 `NF7`, 모델 선정은 WBS `1.3`)
 - **관련 화면**: `[S07]` 결정 상세 화면
-- **배포 형태**: Agent 는 WAS 와 별도의 배포물 (Spring Boot) 입니다. 저장소 구성 (같은 저장소의 별도 모듈 / 별도 저장소) 은 WBS `1.3` 에서 결정합니다 (미결, `5-1`).
+- **배포 형태**: Agent 는 WAS 와 별도의 배포물 (Spring Boot) 이고, GitHub 조직 `00sUltimate` 아래 **별도 저장소** 에서 관리합니다 (`5-1`). 두 저장소는 코드를 공유하지 않고, JWT 검증은 `4-3`, 에러 응답은 `4-8` 을 공통 계약으로 따릅니다.
 
 #### AI 출력 계약 (구조화 JSON, 이 형식이 아니면 거부)
 ```json
@@ -371,7 +374,7 @@
 - 실행 직전 `ecs:DescribeServices` 로 진행 중 배포를 확인하고, 있으면 실행을 보류합니다 (`1-9` 배포 중 보류).
 - 롤백은 현재 `desiredCount == after` 일 때만 `before` 로 바꿉니다 (비교 후 교체, CAS). 다르면 `ERR_DECISION_STATE`.
 
-#### DB 락다운 정의 `[가정]`
+#### DB 락다운 정의 (`5-1` 결정, 수치는 `[가정]`)
 | 단계 | 조치 | 서비스 영향 | 해제 · 안전장치 |
 | :---: | :--- | :--- | :--- |
 | L1 | PgBouncer `default_pool_size` 축소 (10~40 범위) | 응답 지연 소폭 증가, 오류 없음 | 지표 회복 10분 유지 시 Agent 가 원복. **Agent 와 독립된 워치독**: L1 적용 시 PgBouncer EC2 에 만료 시각 파일 (`[가정]` 30분 후) 을 기록하고, PgBouncer EC2 의 systemd timer (`[가정]` 1분 주기) 가 만료를 보면 원래 값으로 복구 |
@@ -384,7 +387,7 @@
 3. 일시정지는 `[가정]` 최대 5분 유지 후 `RESUME` 합니다.
 4. `S07` 에서 `[조치 완료 표시]` 를 눌러 결정을 `MANUAL_DONE` 으로 닫습니다.
 5. Agent 장애 시: L1 은 워치독이, L2 는 Redis TTL 이 해제합니다. WAS 용량은 현재 값을 유지 (Fail-Static) 하고, 필요하면 운영자가 ECS `desiredCount` 를 2~6 범위에서 직접 바꿉니다.
-- `[Could]`: PostgreSQL `lock_timeout` · `statement_timeout` 강화로 L3 이전에 장기 락을 끊는 방안 (WBS 버퍼 이후).
+- `[Could]`: PostgreSQL `lock_timeout` · `statement_timeout` 강화로 L3 이전에 장기 락을 끊는 방안 (WBS `7.4`).
 
 #### 결정 상태 (`aiops_decisions.status`)
 | 상태 | 뜻 | 다음 상태 |
@@ -712,6 +715,7 @@ flowchart TB
       MON["Prometheus · Alertmanager · Grafana ★EC2"]
     end
     subgraph DataSub ["Private subnet — Data"]
+      NGX["Nginx stream ★EC2 (DB TCP 프록시)"]
       PGB["PgBouncer ★EC2 (transaction 모드, L1 워치독)"]
       PG["PostgreSQL primary + replica ★EC2"]
       RD["Redis ★EC2"]
@@ -725,12 +729,14 @@ flowchart TB
   User --> IGW --> ALB
   ALB -->|"/api/v1/* (aiops 제외)"| WAS
   ALB -->|"/api/v1/aiops/* (ADMIN, JWT)"| AI
-  WAS --> PGB --> PG
-  WAS -.->|"Flyway · Batch 메타 (직접)"| PG
-  WAS --> RD
-  AI --> MG
-  AI -->|"L2 플래그"| RD
+  WAS --> NGX
+  NGX --> PGB --> PG
+  NGX -->|"PG 직결 포트 (Flyway · Batch 메타)"| PG
+  NGX --> RD
+  AI -->|"L2 플래그"| NGX
+  AI -->|"드라이버 직접 (replica set)"| MG
   MON -->|"scrape (Cloud Map DNS SD)"| WAS
+  MON -->|"scrape"| NGX
   MON -->|"scrape"| PGB
   MON -->|"scrape"| PG
   MON -->|"scrape"| RD
@@ -749,17 +755,19 @@ flowchart TB
 ```
 
 - `★EC2`: 비용 절감을 위해 관리형 서비스 대신 EC2 로 자체 운영하는 구성요소입니다. WAS 는 ECS Fargate 라 EC2 대상이 아닙니다.
-- Nginx (초안 다이어그램) 는 본 문서에서 제외했습니다 (`5-1` 팀 결정 필요).
-- ECS 서비스 `was-api` 하나를 2개 AZ 에 분산합니다 (`5-1` 팀 확인 필요).
+- **Nginx (DB 계층 TCP 프록시)**: Nginx `stream` 모듈로 앱 (WAS · Agent) 의 PostgreSQL · Redis 연결을 모두 중계합니다. 경로는 WAS · Agent → Nginx → PgBouncer → PostgreSQL, WAS · Agent → Nginx → Redis 입니다 (Agent 는 Redis 만 사용). Flyway · Spring Batch 메타는 Nginx 의 PostgreSQL 직결 포트 (PgBouncer 우회) 를 씁니다. Nginx 는 AIOps 최적화 대상이 아닙니다 (allowlist 밖, 알림 전용).
+- **MongoDB 는 Nginx 를 거치지 않습니다**: replica set 드라이버는 멤버 주소를 받아 각 멤버에 직접 연결하므로, 프록시 포트 하나 뒤에서는 멤버 탐색 · primary 선택이 맞지 않습니다.
+- **ECS**: 초안 다이어그램의 ECS 2그룹은 표현일 뿐이고, 단일 ECS 서비스 `was-api` 입니다. 태스크는 일반 배치로 2개 AZ 에 분산합니다 (`5-1`).
 - `/internal/*` 경로는 ALB 리스너 규칙에 두지 않습니다. Alertmanager 웹훅은 VPC 내부에서 Agent 로 직접 갑니다.
 
 | 구성요소 | 대체한 관리형 서비스 | 자체 운영 시 책임 |
 | :--- | :--- | :--- |
 | NAT Instance | NAT Gateway | 소스/대상 확인 해제, EC2 자동 복구. 단일 장애점 → 장애 시 아래 "NAT 장애 영향" 참고 |
 | PostgreSQL | RDS | EC2 auto-recovery (EBS 유지), 백업 (WAL 아카이브 → S3, 정기 base backup), 복제, 패치. ASG 로 묶지 않음 |
+| Nginx (stream) | — (관리형 대응 없음, DB 앞 TCP 프록시) | EC2 auto-recovery, nginx exporter (`stub_status`) · node_exporter 모니터링, 설정은 Terraform · user data 로 재생성 가능하게 관리. **단일 장애점**: 장애 시 앱의 PostgreSQL · Redis 연결이 전부 끊김 (서비스 쓰기 · 읽기 중단, Redis 플래그 · 캐시는 fail-open). 대책: auto-recovery, `critical` 알림 (알림 전용) 후 운영자 확인, 복구 목표는 `NF2` RTO 안 |
 | PgBouncer | RDS Proxy | pool mode `transaction`, L1 워치독 (systemd timer), 관리 콘솔 접근 통제 |
 | Redis | ElastiCache | 메모리 상한, 재생성 가능한 데이터만 (쓰기 모드 플래그 · 목록 캐시) |
-| MongoDB | DocumentDB | replica set 구성, EC2 auto-recovery, 일 1회 백업. PostgreSQL `aiops` 스키마 JSONB 대체안은 `5-1` |
+| MongoDB | DocumentDB | replica set 구성, EC2 auto-recovery, 일 1회 백업. 드라이버 직접 연결 (Nginx 미경유). AIOps 저장소로 유지 (`5-1` 결정) |
 | Prometheus · Grafana | AMP · AMG | 저장 기간 · 디스크 관리 |
 | AIOps Agent | — | Agent 자체는 최적화 대상에서 제외. 장애 시 Fail-Static + 수동 런북 |
 
@@ -769,19 +777,22 @@ flowchart TB
   - Agent 의 LLM 호출 (→ 기본 정책), 배치의 TourAPI 호출 (→ `F06` 실패)
   - 대책: S3 Gateway 엔드포인트 (무료) 로 S3 경로 (WAL 아카이브 · 백업 · ECR 레이어 저장소) 를 NAT 에서 분리, NAT 인스턴스 EC2 자동 복구. ECR · ECS · CloudWatch 인터페이스 엔드포인트는 시간당 비용이 있어 비용 리포트 (WBS `6.3`) 에서 NAT 단일 장애 위험과 비교해 결정합니다.
 
-- **PgBouncer · 커넥션 예산** `[가정]`
+- **Nginx · PgBouncer · 커넥션 예산** `[가정]`
   - pool mode 는 `transaction` 입니다. 이 모드에서는 서버 측 prepared statement 가 연결 간에 이어지지 않으므로 PgJDBC 에 `prepareThreshold=0` 을 줍니다.
-  - Flyway 마이그레이션과 Spring Batch 메타데이터 (JobRepository) 는 PgBouncer 를 거치지 않고 PostgreSQL 직접 URL 을 씁니다.
+  - Flyway 마이그레이션과 Spring Batch 메타데이터 (JobRepository) 는 PgBouncer 를 거치지 않고 Nginx stream 의 PostgreSQL 직결 포트를 씁니다.
+  - Nginx stream 은 연결을 풀링하지 않고 1:1 로 중계합니다. 중계 연결 하나가 클라이언트 쪽 · 업스트림 쪽 연결 2개를 쓰므로 `worker_connections` 를 그만큼 잡습니다.
 
 | 항목 | 값 `[가정]` | 조건 |
 | :--- | :--- | :--- |
 | WAS Hikari `maximumPoolSize` (PgBouncer 경유) | 10 | — |
 | WAS 최대 태스크 | 6 | `1-9` 범위 상한 |
-| WAS → PgBouncer 클라이언트 연결 최대 | 10 × 6 = 60 | ≤ PgBouncer `max_client_conn` (200) |
+| WAS → (Nginx) → PgBouncer 클라이언트 연결 최대 | 10 × 6 = 60 | ≤ PgBouncer `max_client_conn` (200) |
 | PgBouncer 서버 풀 (`default_pool_size` 최대 40 + `reserve_pool_size` 5) | 45 | — |
-| 직접 연결: Flyway · Batch 메타 풀 2 × 6 태스크 | 12 | — |
+| PG 직결 포트 (Nginx 경유, PgBouncer 우회): Flyway · Batch 메타 풀 2 × 6 태스크 | 12 | — |
 | postgres_exporter · 운영 접속 · `superuser_reserved_connections` | 3 + 3 | — |
 | PostgreSQL 연결 합계 | 45 + 12 + 6 = 63 | < PG `max_connections` (100) |
+| Redis 연결 (WAS 태스크당 1 × 6 + Agent 2) | 8 | — |
+| Nginx 중계 연결 (60 + 12 + 8) × 2 | 160 | ≤ Nginx `worker_connections` (1024) |
 
 - **AIOps 판단 루프**
 
@@ -1001,6 +1012,10 @@ CREATE TABLE trip_item (
 }
 ```
 
+#### JWT 계약 (WAS · Agent 두 저장소 공통)
+- `Authorization: Bearer {accessToken}`, claim 은 `sub` (memberId) · `role` (`USER` | `ADMIN`) · `exp`. 서명키는 SSM Parameter Store 하나를 두 배포물이 함께 읽습니다.
+- WAS 와 Agent 는 코드를 공유하지 않고 이 계약대로 각자 검증합니다. 검증 실패는 `4-8` 의 `401 ERR_UNAUTHORIZED`, 권한 부족은 `403 ERR_FORBIDDEN`.
+
 #### 기타
 | Method | Endpoint | 인증 | 요청 | 응답 |
 | :---: | :--- | :---: | :--- | :--- |
@@ -1143,7 +1158,7 @@ CREATE TABLE trip_item (
 }
 ```
 
-- 모든 에러 응답 (WAS · Agent) 에 `code` 를 넣습니다. 앱 예외뿐 아니라 아래도 `ERR_*` 코드로 매핑합니다.
+- 이 절은 WAS · Agent 두 저장소의 공통 계약입니다 (코드 공유 없음). 모든 에러 응답 (WAS · Agent) 에 `code` 를 넣습니다. 앱 예외뿐 아니라 아래도 `ERR_*` 코드로 매핑합니다.
   - 표준 MVC 예외: 본문 파싱 실패 · Bean Validation 위반 · 파라미터 타입 오류 (`400` → `ERR_INVALID_INPUT`), 없는 경로 (`404` → `ERR_NOT_FOUND`), 지원하지 않는 메서드 (`405` → `ERR_METHOD_NOT_ALLOWED`)
   - Spring Security: 인증 실패 (`AuthenticationEntryPoint`, `401` → `ERR_UNAUTHORIZED`), 권한 부족 (`AccessDeniedHandler`, `403` → `ERR_FORBIDDEN`)
 - 5xx 응답의 `detail` 에는 내부 정보를 싣지 않습니다 (서버 로그로만 남김, 이미 구현).
@@ -1180,11 +1195,11 @@ CREATE TABLE trip_item (
 
 ## 5. AI 명세 리뷰 (Spec Review) 보완 이력
 
-구현 착수 전 AI 명세 리뷰를 통해 아래 설계 결함을 사전에 적발하고 본 문서(0~4장, 6장)에 반영했습니다. 아키텍처 초안 (`Diagrams`) 을 이미지로 렌더링해 확인한 결과도 포함합니다. 1회차 행은 기록으로 남기고, 2회차 (`D1`~`D15`) 에서 바뀐 내용은 2회차 행이 우선합니다.
+구현 착수 전 AI 명세 리뷰를 통해 아래 설계 결함을 사전에 적발하고 본 문서(0~4장, 6장)에 반영했습니다. 아키텍처 초안 (`Diagrams`) 을 이미지로 렌더링해 확인한 결과도 포함합니다. 1회차 행은 기록으로 남기고, 뒤 회차에서 바뀐 내용은 뒤 회차 행이 우선합니다. 3회차는 팀 결정 (`5-1`) 반영입니다.
 
 | 회차 | 심각도 | 해당 섹션 | AI가 적발한 명세 결함 | 팀의 결정 & `PROJECT_SPEC.md` 보완 |
 | :---: | :---: | :--- | :--- | :--- |
-| 1 | **상** | 아키텍처 초안 | PgBouncer 3대가 각각 PostgreSQL · Redis · MongoDB 앞에 있음. PgBouncer 는 PostgreSQL 프로토콜 전용이라 Redis · MongoDB 앞에서는 동작하지 않음 | PgBouncer 는 PostgreSQL 앞에만 둠. Redis 는 WAS 가 직접 연결, MongoDB 는 드라이버 커넥션 풀 사용 (`4-0` 반영) |
+| 1 | **상** | 아키텍처 초안 | PgBouncer 3대가 각각 PostgreSQL · Redis · MongoDB 앞에 있음. PgBouncer 는 PostgreSQL 프로토콜 전용이라 Redis · MongoDB 앞에서는 동작하지 않음 | PgBouncer 는 PostgreSQL 앞에만 둠. Redis 는 PgBouncer 를 거치지 않음 (3회차부터 Nginx `stream` 경유), MongoDB 는 드라이버 커넥션 풀로 직접 연결 (`4-0` 반영) |
 | 1 | **상** | 아키텍처 초안 | PostgreSQL · Redis · MongoDB 를 Auto Scaling group 으로 묶음. 상태를 가진 DB 는 인스턴스를 늘려도 데이터 · 복제가 자동으로 따라오지 않음 | ASG 는 "같은 수 유지 (자가 복구)" 용도로만 사용. 스케일 대상은 무상태 WAS 로 한정하고, DB 확장은 `A11` (Could) 로 분리 (`1-1`, `1-9` 반영). **2회차 `D8` 로 대체** |
 | 1 | **상** | `A03` AI 판단 | AI 출력을 그대로 실행하면 잘못된 대상 · 과도한 스케일 · 무한 반복 위험 | AI 출력과 분리된 결정적 가드레일 (`A04`) 추가: 허용 대상 · 범위 · 쿨다운 · 신뢰도 · 승인 · 실행 모드 (`1-9` 반영) |
 | 1 | **상** | `A06` DB 락다운 | "DB 락다운" 의 동작이 정의되지 않음. 전체 차단이면 서비스 장애와 같음 | L1 (커넥션 제한) → L2 (비핵심 쓰기 차단) → L3 (일시정지, 승인 필수) 단계 정의, 각 단계에 TTL 자동 해제 (`1-10` 반영, 팀 합의 필요). **2회차 `D1` 로 보완** |
@@ -1192,8 +1207,8 @@ CREATE TABLE trip_item (
 | 1 | **중** | `A01` 수집 | ALB 는 Prometheus 형식 지표를 직접 내보내지 않음. "ALB 트래픽 라우팅 데이터" 의 수집 경로 없음 | CloudWatch ALB 지표를 cloudwatch_exporter 로 Prometheus 에 수집 (타깃 그룹별 1분 해상도) (`1-8` 반영) |
 | 1 | **중** | 비용 · 가용성 | NAT · AI · 모니터링을 각 EC2 1대로 운영하면 단일 장애점. 특히 AI Agent 가 죽으면 최적화가 멈춤 | Fail-Static 원칙: Agent · 모니터링 장애 시 현재 용량 유지, 락다운은 TTL 로 자동 해제. NAT 장애 영향을 문서화 (`NF2`, `1-10`, `4-0` 반영). **2회차 `D7` 로 보완** |
 | 1 | **중** | `A02` 트리거 | 임계값만으로 트리거하면 같은 장애에 AI 가 반복 호출되어 비용 증가 | 열린 이벤트 중복 제거 · 쿨다운 · 시간당 호출 상한 추가 (`1-8`, `NF6` 반영) |
-| 1 | **중** | 아키텍처 초안 | WAS 앞단 Nginx 가 DB 계층 (Private subnet) 에 있어 역할이 불명확 (DB 프록시인지 API 게이트웨이인지) | 본 문서에서는 Nginx 를 제외하고 ALB 가 직접 ECS 로 라우팅. Nginx 가 필요한 이유가 있으면 합의 후 재반영 (`5-1` 팀 결정 필요) |
-| 1 | **하** | 아키텍처 초안 | ECS 가 2개 그룹으로 그려져 있으나 서비스 분리인지 AZ 분산인지 불명확 | 하나의 ECS 서비스 `was-api` 를 2개 AZ 에 분산하는 것으로 해석 (`5-1` 팀 확인 필요) |
+| 1 | **중** | 아키텍처 초안 | WAS 앞단 Nginx 가 DB 계층 (Private subnet) 에 있어 역할이 불명확 (DB 프록시인지 API 게이트웨이인지) | 2회차까지는 제외했다가, 3회차 팀 결정으로 **DB 계층 TCP 프록시 (Nginx `stream`)** 로 재반영. ALB 는 직접 ECS 로 라우팅하고, Nginx 는 앱 → PgBouncer · Redis 연결을 중계 (MongoDB 제외) (`4-0`, `NF2` 반영) |
+| 1 | **하** | 아키텍처 초안 | ECS 가 2개 그룹으로 그려져 있으나 서비스 분리인지 AZ 분산인지 불명확 | 3회차 팀 결정: 2그룹은 다이어그램 표현일 뿐, 단일 ECS 서비스 `was-api` (2개 AZ 일반 분산) (`4-0` 반영) |
 | 1 | **하** | `A03` | AI 가 "최적화하지 않음" 을 낼 수 없으면 모든 이벤트가 조치로 이어짐 | `optimize: false` · `NO_ACTION` · `TRANSIENT` 진단 허용 (`1-9` 반영) |
 | 2 (`D1`) | **상** | `A06` DB 락다운 | L1 원복이 Agent 생존에 의존. L3 `PAUSE` 를 Agent 가 자동 실행하면 Agent 오판이 전면 장애로 번짐. Redis 장애 시 L2 플래그 해석 미정, 롤백 실패 상태 없음 | L1 원복은 PgBouncer EC2 의 독립 워치독 (systemd timer + 만료 시각 파일) 이 보장. L3 는 Agent 가 실행하지 않고 `MANUAL_ACTION_REQUIRED` 로 권고 + Bastion 수동 런북 (`PAUSE` 타임아웃 주의). L2 는 Redis 장애 시 `NORMAL` (fail-open). `ROLLBACK_FAILED` + 운영자 알림 추가. `lock_timeout` · `statement_timeout` 강화는 Could (`1-10` 반영) |
 | 2 (`D2`) | **상** | `A07` 검증 · 롤백 | 모든 조치를 같은 지표 · 같은 롤백으로 처리. L1 을 PgBouncer 대기로 판정하면 항상 악화로 보임. SCALE_OUT 이 무효일 때 롤백하면 DB 원인을 놓침 | 조치별 성공 지표 분리 (L1 은 PG 락 대기 · PG CPU · ALB p95). 비대칭 롤백: SCALE_OUT 무효 → `ESCALATED` 재진단, SCALE_IN 악화 → 즉시 원복, 락다운 무효 → 다음 단계 후보 (L1→L2 자동 상향은 가드레일 통과 시). 롤백도 결정으로 기록, 범위 검사만. `SC3` 를 같은 경로로 수정 (`0-1`, `1-10` 반영) |
@@ -1202,106 +1217,147 @@ CREATE TABLE trip_item (
 | 2 (`D5`) | **상** | `A05` 스케일 | ECS 시작 유형 미정, Application Auto Scaling · Terraform 과 `desiredCount` 를 두고 경합, 배포 중 변경 위험 | Fargate 명시, Application Auto Scaling 미사용, Terraform `ignore_changes = [desired_count]`, 실행 전 `DescribeServices` 로 배포 확인 (있으면 보류), 롤백은 현재 값 == `after` 일 때만 (CAS) (`1-10` 반영) |
 | 2 (`D6`) | **중** | `A04` 가드레일 | 감지 대상과 조치 대상이 섞여 있고 락다운 단계마다 대상이 달라 쿨다운 · 동시 실행 통제가 어긋남. 기본 정책이 DB 병목에도 스케일 아웃. Redis 용도 불명 | 감지 → 조치 매핑표, 락다운은 단일 대상 `db:lockdown` + `level`. 전역 뮤텍스 (활성 결정 하나). 기본 정책 SCALE_OUT 은 PgBouncer 대기 0 일 때만. Redis 규칙은 알림 전용, Redis 앱 용도는 쓰기 모드 플래그 + 목록 캐시 (`1-8`, `1-9`, `4-2` 반영) |
 | 2 (`D7`) | **중** | `4-0` NAT | NAT 장애 영향 목록이 LLM · TourAPI · ECR 뿐이라 Agent 의 AWS API · 지표 수집 중단이 빠짐 | 영향 목록 보완 (AWS API · CloudWatch · SSM, cloudwatch_exporter, 새 태스크 ECR pull · 로그, LLM, TourAPI). S3 Gateway 엔드포인트 (무료), NAT 인스턴스 자동 복구, 인터페이스 엔드포인트는 비용 리포트에서 비교 (`4-0`, WBS `6.3` 반영) |
-| 2 (`D8`) | **중** | `4-0` 데이터 계층 | DB EC2 의 ASG 자가 복구는 EBS 데이터를 잃을 수 있음. MongoDB 를 감사 저장소로만 두기엔 운영 부담. 감사 기록 실패 시 동작 미정 | DB EC2 는 ASG 대신 EC2 auto-recovery (EBS 유지) + 백업. MongoDB 는 원안대로 유지하고 PG `aiops` 스키마 JSONB 대체안은 `5-1` 로. 감사 기록 실패 시 실행 금지 (fail-closed) (`NF5`, `1-9`, `4-0` 반영) |
-| 2 (`D9`) | **상** | `4-0` PgBouncer | pool mode 미정. transaction 모드에서 PgJDBC 서버 prepared statement · Flyway · Batch 메타 작업이 깨질 수 있음. 커넥션 상한 계산 없음 | pool mode `transaction`, PgJDBC `prepareThreshold=0`, Flyway · Spring Batch 메타는 PG 직접 URL. 커넥션 예산표 추가 (`4-0` 반영) |
-| 2 (`D10`) | **상** | `A02` · `A08` 보안 | 웹훅 "서명" 은 Alertmanager 가 지원하지 않음. `/internal/*` 노출 범위, Agent 의 JWT 검증 방법, Agent 배포 형태 미정 | 웹훅은 bearer 토큰 (SSM) + 보안 그룹으로 Monitoring EC2 만 허용. `/internal/*` ALB 비노출. Agent 는 WAS 와 같은 JWT 서명키 (SSM) 로 검증, `role` claim. Agent 는 별도 Spring Boot 배포물 (저장소 구성 미결). Agent 장애 시 수동 런북 (`1-8`, `1-9`, `1-10`, `4-7` 반영) |
+| 2 (`D8`) | **중** | `4-0` 데이터 계층 | DB EC2 의 ASG 자가 복구는 EBS 데이터를 잃을 수 있음. MongoDB 를 감사 저장소로만 두기엔 운영 부담. 감사 기록 실패 시 동작 미정 | DB EC2 는 ASG 대신 EC2 auto-recovery (EBS 유지) + 백업. MongoDB 는 원안대로 유지 (3회차에 확정, PG JSONB 대체안 기각). 감사 기록 실패 시 실행 금지 (fail-closed) (`NF5`, `1-9`, `4-0` 반영) |
+| 2 (`D9`) | **상** | `4-0` PgBouncer | pool mode 미정. transaction 모드에서 PgJDBC 서버 prepared statement · Flyway · Batch 메타 작업이 깨질 수 있음. 커넥션 상한 계산 없음 | pool mode `transaction`, PgJDBC `prepareThreshold=0`, Flyway · Spring Batch 메타는 PgBouncer 우회 (3회차부터 Nginx 의 PG 직결 포트). 커넥션 예산표 추가 (`4-0` 반영) |
+| 2 (`D10`) | **상** | `A02` · `A08` 보안 | 웹훅 "서명" 은 Alertmanager 가 지원하지 않음. `/internal/*` 노출 범위, Agent 의 JWT 검증 방법, Agent 배포 형태 미정 | 웹훅은 bearer 토큰 (SSM) + 보안 그룹으로 Monitoring EC2 만 허용. `/internal/*` ALB 비노출. Agent 는 WAS 와 같은 JWT 서명키 (SSM) 로 검증, `role` claim. Agent 는 별도 Spring Boot 배포물 (저장소는 3회차에 별도 저장소로 결정). Agent 장애 시 수동 런북 (`1-8`, `1-9`, `1-10`, `4-7` 반영) |
 | 2 (`D11`) | **중** | `A01` 수집 | 5xx 비율 분모 · ELB 5xx 누락. Fargate 에는 node_exporter 가 없어 WAS CPU 출처 불명. WAS 태스크 탐색 방법 없음. 관찰 구간이 새 태스크 기동 시간을 고려하지 않음 | ALB `RequestCount` · `HTTPCode_ELB_5XX_Count` 추가, 5xx 비율 = (Target 5XX + ELB 5XX) / RequestCount. WAS CPU 는 `AWS/ECS CPUUtilization`, WAS 주 판정 지표는 Micrometer (15초), Cloud Map DNS SD. 관찰 구간 = 2분 안정화 + 5분 (`1-8`, `1-10` 반영) |
 | 2 (`D12`) | **중** | `F06` 배치 | `areaBasedList2` 만으로는 삭제 · 비공개 전환을 알 수 없음. `overview` 재시작이 JobInstance 재시작에 의존. 지역 코드 원본 없음 | 증분은 `areaBasedSyncList2` (`showflag`), 비공개는 `is_visible=false`. `overview` 는 `overview IS NULL` 기준 별도 step. 일일 한도 `[가정]`, 운영계정 신청 WBS 추가. `area_code` 테이블 + `GET /api/v1/areas`. 지역코드 체계 변경 가능성 확인 필요 (`1-7`, `4-1`, `4-4` 반영) |
 | 2 (`D13`) | **중** | AC · API · 화면 교차 | 없는 관광지가 `400` 인데 코드는 `ERR_PLACE_NOT_FOUND`. 표준 예외 · 보안 예외에 `code` 없음. 상태 바 · 지표 시계열 · 정책 되돌리기 · 일정에 추가 API 없음. 모드가 정책과 별도 API 양쪽에 있음. 화면 에러 상태 누락 | `ERR_INVALID_PLAN` · `ERR_INVALID_INPUT` 로 통일, 모든 에러에 `code` (401 · 403 · 404 · 405 포함), `ERR_NOT_FOUND` 추가. `status` · `metrics` · `activate` · `plans/{id}/items` · `manual-complete` API 추가, 모드는 `PUT /mode` 한 곳. `aiInput` 원문 저장. 좌표 NULL 처리, ADMIN 부트스트랩, 웹훅 `401`, 화면 에러 상태 보완 (`1-3`~`1-11`, `3`, `4` 반영) |
-| 2 (`D14`) | **중** | `6` WBS · 간트 | 담당자 한 명이 같은 날 두 작업을 맡음, 공휴일 미반영, 상위 작업 기간이 하위와 다름, 간트와 날짜 표 불일치, 임계값 측정이 AIOps 구현보다 늦음, 필수 작업 누락 | 담당 레인 2개로 재배치, 공휴일 제외, 예비 부하측정 · A10 · Security · Micrometer · Alertmanager · Terraform state · 백업 리허설 · TourAPI 운영키 작업 추가, 날짜 표를 간트 계산과 일치. 4주에 들어가지 않는 Should/Could 는 버퍼 이후로 분리 (`6` 반영) |
-| 2 (`D15`) | **하** | `NF4` · `A03` | 승인이 필요한 결정에도 "실행 시작 60초" 가 적용됨. LLM 을 외부 API 로 쓰면 인프라 지표가 외부로 나감 | `NF4` 60초는 승인 불필요 결정에 한함. LLM 위치는 `5-1` 팀 결정 필요 (`NF4`, `1-9` 반영) |
+| 2 (`D14`) | **중** | `6` WBS · 간트 | 담당자 한 명이 같은 날 두 작업을 맡음, 공휴일 미반영, 상위 작업 기간이 하위와 다름, 간트와 날짜 표 불일치, 임계값 측정이 AIOps 구현보다 늦음, 필수 작업 누락 | 공휴일 제외, 예비 부하측정 · A10 · Security · Micrometer · Alertmanager · Terraform state · 백업 리허설 · TourAPI 운영키 작업 추가, 날짜 표를 간트 계산과 일치 (`6` 반영). 기간 · 담당 배치는 3회차 결정으로 다시 짬 |
+| 2 (`D15`) | **하** | `NF4` · `A03` | 승인이 필요한 결정에도 "실행 시작 60초" 가 적용됨. LLM 을 외부 API 로 쓰면 인프라 지표가 외부로 나감 | `NF4` 60초는 승인 불필요 결정에 한함. LLM 위치는 3회차에 외부 LLM API 로 결정 (`NF4`, `NF7`, `1-9` 반영) |
+| 3 | — | `5-1` 결정 | LLM 위치 미정 | 외부 LLM API 확정, 전송 전 비밀값 · 식별 정보 제외 (`NF7`, `1-9`) |
+| 3 | — | `5-1` 결정 | AIOps 저장소 미정 | MongoDB 유지 확정 (`4-0`, `4-2`) |
+| 3 | — | `5-1` 결정 | Nginx 역할 미정 | DB 계층 TCP 프록시 (Nginx `stream`) 로 재반영, MongoDB 는 드라이버 직접, 단일 장애점 대책 · 커넥션 예산 갱신 (`NF2`, `1-8`, `4-0`) |
+| 3 | — | `5-1` 결정 | ECS 2그룹 해석 미정 | 단일 ECS 서비스 `was-api` (`4-0`) |
+| 3 | — | `5-1` 결정 | DB 락다운 단계 정의 미승인 | L1 · L2 자동, L3 수동 런북 확정 (`1-10`) |
+| 3 | — | `5-1` 결정 | 기간 · 담당 미정, Must 만으로 일정이 꽉 참 | 고정 마감 없이 빠르게 진행, jiho · juhyun 공동 작업. Must 후 Should · Could 까지 일정에 포함 (`0`, `6`) |
+| 3 | — | `5-1` 결정 | Agent 저장소 구성 미정 | `00sUltimate` 조직의 별도 저장소, `4-3` · `4-8` 공통 계약 (`1-9`, `4-3`, `4-8`, WBS `2.4`) |
 
-### 5-1. 팀 결정 필요 항목
+### 5-1. 팀 결정 사항
 
-| 항목 | 선택지 | 현재 문서의 임시안 | 영향 범위 | 결정 시점 |
-| :--- | :--- | :--- | :--- | :--- |
-| LLM 위치 | 외부 LLM API (NAT 경유, 인프라 지표 외부 전송) / EC2 자체 호스팅 모델 (인스턴스 비용 · 응답 품질) | 외부 LLM API `[가정]` | `A03`, `NF4`, `NF6`, `NF7`, `4-0`, NAT 장애 영향 | WBS `1.3` |
-| AIOps 저장소 | MongoDB 유지 (원안) / PostgreSQL `aiops` 스키마 JSONB 로 대체 (EC2 1대 · 백업 1종 절감) | MongoDB 유지 | `4-0`, `4-2`, `NF2` RPO, WBS `2.2` | WBS `1.3` |
-| Nginx 역할 | 제외 (ALB → ECS 직접) / 역할을 정해 재반영 | 제외 | `4-0` | WBS `1.2` |
-| ECS 2그룹 해석 | 한 서비스 2 AZ 분산 / 서비스 2개 | 한 서비스 `was-api` 2 AZ 분산 | `4-0`, `A05` | WBS `1.2` |
-| DB 락다운 단계 정의 승인 | `1-10` 의 L1 · L2 자동, L3 수동 런북 | `[가정]` 으로 반영 | `A06`, `A07`, `NF9` | WBS `1.3` |
-| 프로젝트 기간 · 담당자 배정 | 4주 2인 (현재) / 기간 · 인원 조정 | 4주, BE·AIOps · FE·Infra 2 레인. Must 작업만으로 레인 용량이 꽉 차 여유일 0 | `6` 전체 | WBS `1.1` |
-| Agent 저장소 구성 | 같은 저장소의 별도 모듈 / 별도 저장소 | 미결 | CI/CD (WBS `2.3`), JWT 검증 공유 (WBS `3.1`) | WBS `1.3` |
+#### 결정 완료
+
+| 항목 | 결정 내용 | 결정일 | 결정자 | 반영 섹션 |
+| :--- | :--- | :---: | :---: | :--- |
+| LLM 위치 | 외부 LLM API (NAT 경유). 전송 전 비밀값 · 식별 정보 제외 | 2026-12-10 | 팀 | `NF7`, `1-9`, `4-0` |
+| AIOps 저장소 | MongoDB 유지 (PostgreSQL `aiops` 스키마 JSONB 대체안 기각) | 2026-12-10 | 팀 | `4-0`, `4-2` |
+| Nginx 역할 | DB 계층 TCP 프록시 (Nginx `stream`): 앱 → Nginx → PgBouncer → PostgreSQL, 앱 → Nginx → Redis. MongoDB 는 드라이버 직접 연결. EC2 auto-recovery, AIOps 최적화 대상 아님 | 2026-12-10 | 팀 | `NF2`, `1-8`, `4-0` |
+| ECS 2그룹 해석 | 다이어그램 표현일 뿐, 단일 ECS 서비스 `was-api` (2개 AZ 일반 분산) | 2026-12-10 | 팀 | `4-0` |
+| DB 락다운 단계 정의 | L1 · L2 자동, L3 운영자 수동 런북 (TTL 등 수치는 `[가정]` 유지) | 2026-12-10 | 팀 | `1-10` |
+| 프로젝트 기간 · 담당 | 고정 마감 없이 빠르게 진행 (2026-12-10 시작). jiho · juhyun 공동 작업, 역할 구분 없음 | 2026-12-10 | 팀 | `0`, `6` |
+| Agent 저장소 구성 | GitHub 조직 `00sUltimate` 아래 별도 저장소. 코드 공유 없이 `4-3` (JWT) · `4-8` (에러) 를 공통 계약으로 따름 | 2026-12-10 | 팀 | `1-9`, `4-3`, `4-8`, WBS `2.4` |
+
+#### 남은 미결 · 확인 필요
+
+| 항목 | 내용 | 정하는 곳 |
+| :--- | :--- | :--- |
+| LLM 모델 · 호출 비용 상한 | 외부 LLM API 중 어떤 모델을 쓸지, 시간당 호출 상한 (`[가정]` 20회) 확정 | WBS `1.3` |
+| TourAPI 지역코드 체계 | 지역 · 시군구 코드 변경 가능성과 지역코드 조회 오퍼레이션 이름 확인 | WBS `3.2` |
 
 ---
 
-## 6. WBS 및 일정 계획 (`[가정]` 4주)
+## 6. WBS 및 일정 계획 (목표 일정)
 
-- **기간**: 2026-12-10 ~ 2027-01-06, 주말과 공휴일 (2026-12-25, 2027-01-01) 을 뺀 18 영업일.
-- **담당 레인**: `BE·AIOps` 1명, `FE·Infra` 1명. 한 사람은 하루에 한 작업만 맡습니다. `전원` 작업은 두 레인을 모두 씁니다.
-- **원본**: `6-2` 의 Mermaid 간트가 일정의 원본이고, `6-3` 날짜 표는 간트 계산과 같아야 합니다.
-- **용량**: Must 작업만으로 두 레인이 18일을 모두 씁니다 (여유일 0). Should · Could 작업은 `6-4` 버퍼 이후로 뺐습니다. 지연이 생기면 `5-1` "프로젝트 기간 · 담당자 배정" 에서 다시 정합니다.
+- **시작**: 2026-12-10. 고정 마감 없이 빠르게 진행하며, 아래 날짜는 목표입니다. 주말과 공휴일 (2026-12-25, 2027-01-01) 은 빼고 영업일로 계산합니다.
+- **담당**: jiho · juhyun 공동 작업 (역할 구분 없음). 의존 관계가 없는 작업은 병렬로 진행하되, 두 사람이므로 같은 날 진행하는 작업은 최대 2개입니다.
+- **순서**: Must 작업 (`1.x`~`6.x`) 을 먼저 하고, 이어서 Should · Could 작업 (`7.x`) 을 합니다. Must 작업이 앞 작업을 기다리는 동안 한 사람이 비면, 의존이 없는 `7.x` 작업을 당겨서 합니다.
+- **원본**: `6-2` 의 Mermaid 간트가 일정의 원본이고, `6-3` 날짜 표는 간트 계산과 같아야 합니다. 선행작업 열에는 "동시 2작업" 을 지키려고 넣은 순서 의존도 포함됩니다.
 
 ### 6-1. WBS (작업 분해 목록)
 
 | WBS Code | 작업명 | 산출물 / 완료기준 | 담당 | 예상기간(일) | 선행작업 |
 | :---: | :--- | :--- | :---: | :---: | :---: |
-| `1.0` | **기획** | 본 문서 Spec Freeze | 전원 | 2 | - |
-| `1.1` | 요구사항 · AC 정의 | `0`, `1` 장 확정 | 전원 | 1 | - |
-| `1.2` | 아키텍처 · 화면 설계 | `3`, `4-0` 장 확정, 와이어프레임, Nginx · ECS 2그룹 결정 | FE·Infra | 1 | `1.1` |
-| `1.3` | AI 명세 리뷰 반영 · LLM 선정 · Agent 저장소 결정 | `5` 장 반영, `5-1` 의 LLM 위치 · AIOps 저장소 · 락다운 단계 · Agent 저장소 결정 | BE·AIOps | 1 | `1.1` |
-| `1.4` | TourAPI 운영계정 활용 신청 | 신청 제출 (마일스톤, 승인 대기는 일정 밖) | BE·AIOps | 0 | `1.1` |
-| `2.0` | **인프라 (IaC)** | `terraform apply` 로 전체 환경 생성 | FE·Infra | 5 | `1.2` |
-| `2.1` | Terraform state 부트스트랩 · 네트워크 · Bastion · NAT Instance | state 용 S3 + DynamoDB 잠금 생성, VPC · 서브넷 · 라우팅 · S3 Gateway 엔드포인트, NAT 자동 복구, Bastion 접속 확인 | FE·Infra | 1 | `1.2` |
-| `2.2` | 데이터 계층 EC2 | PostgreSQL + PgBouncer (transaction, L1 워치독) · Redis · MongoDB 기동, EC2 auto-recovery, 백업 스크립트 (WAL 아카이브 → S3) | FE·Infra | 2 | `2.1` |
-| `2.3` | ECS (Fargate) · ALB · ECR · CI/CD | GitHub Actions → ECR → ECS 배포 성공, `ignore_changes = [desired_count]`, `/internal/*` ALB 비노출, Cloud Map 등록 | FE·Infra | 2 | `2.2` |
-| `3.0` | **여행 서비스 BE** | `F01`~`F06` AC 통과 | BE·AIOps | 7 | `1.3` |
-| `3.1` | Spring Security · JWT · `F01` 회원 · Micrometer 노출 | 인증 API 통합 테스트 통과, EntryPoint · AccessDeniedHandler 의 `ERR_*` 응답, Agent 용 JWT 검증 모듈 (`role` claim), ADMIN 부트스트랩, `micrometer-registry-prometheus` 추가 · `/actuator/prometheus` 노출 | BE·AIOps | 2 | `1.3` |
-| `3.2` | `F06` TourAPI 적재 배치 | 1개 지역 전체 적재 + `areaBasedSyncList2` 증분 · `is_visible` · `overview` step 확인, `area_code` 적재 | BE·AIOps | 2 | `3.1` |
-| `3.3` | `F02` · `F03` 관광지 조회 · 지역 코드 | 필터 · 페이지 · 좌표 응답, `GET /api/v1/areas`, 목록 캐시 | BE·AIOps | 1 | `3.2` |
-| `3.4` | `F04` 리뷰 · `F05` 일정 | 소유권 · 트랜잭션 · 항목 추가 API · 락다운 503 처리 | BE·AIOps | 2 | `3.3` |
-| `4.0` | **FE** | `S01`~`S07` 4상태 구현 (`S08` 은 버퍼 이후) | FE·Infra | 5 | `5.3` |
-| `4.1` | `S01`~`S05` 서비스 화면 | 실 API 연동, 카카오맵 마커 (좌표 없으면 목록만) · 일차별 경로, 일정에 추가 모달 | FE·Infra | 3 | `5.3`, `1.2` |
-| `4.2` | `S06` · `S07` AIOps 콘솔 (Mock 선연동) | 상태 바 · 승인 · 롤백 · 수동 조치 완료 표시 동작 | FE·Infra | 2 | `4.1` |
-| `5.0` | **관측 · AIOps** | `A01`~`A08` AC 통과 | BE·AIOps, FE·Infra | 8 | `2.3`, `3.1` |
-| `5.1` | `A01` 수집 · 대시보드 | 모든 exporter · cloudwatch_exporter (ALB · ECS) · WAS Micrometer (Cloud Map DNS SD) Grafana 표시 | FE·Infra | 1 | `2.3`, `3.1` |
-| `5.2` | Alertmanager 설정 | 후보 감지 규칙, Agent 웹훅 (bearer 토큰 · 보안 그룹), Redis 알림 전용 라우트 | FE·Infra | 1 | `5.1` |
-| `5.3` | 예비 부하측정 (태스크당 처리량) | Bastion k6 로 태스크당 처리량 측정 → 정책 v1 임계값 초안 | FE·Infra | 1 | `5.2`, `3.3` |
-| `5.4` | `A02` 판정 · 점수화 · 트리거 | 이벤트 수명주기 · 부분 유니크 인덱스, 부하로 이벤트 1회 생성 · 중복 제거 확인 | BE·AIOps | 1 | `3.4`, `5.2` |
-| `5.5` | `A03` · `A04` AI 판단 · 가드레일 | 계약 위반 · 범위 위반 · 뮤텍스 · L3 권고 · fail-closed 테스트 통과 | BE·AIOps | 2 | `5.4`, `1.3` |
-| `5.6` | `A05` · `A06` · `A07` 실행 · 검증 · 롤백 | DRY_RUN → AUTO 전환 후 `SC2` · `SC3` 재현, 워치독 원복 · CAS 롤백 · `ESCALATED` 확인, L3 런북 문서 | BE·AIOps | 2 | `5.5`, `5.3` |
-| `5.7` | `A08` 콘솔 API | 상태 · 지표 시계열 · 승인 재검증 `409` · 만료 · 수동 조치 완료 · 실행 모드 전환 확인 | BE·AIOps | 1 | `5.6` |
-| `6.0` | **통합 · 검증** | 부하테스트 리포트, 제출 문서 | 전원 | 3 | `3.4`, `4.2`, `5.7` |
-| `6.1` | FE-BE 연동 · AC 통합 테스트 | 전 Must 기능 AC 체크리스트 통과 | 전원 | 1 | `3.4`, `4.2`, `5.7` |
-| `6.2` | 부하테스트 (Bastion, k6) · 임계값 확정 | 태스크당 처리량 재측정 → 정책 임계값 확정, `SC2` · `SC3` 시연 | 전원 | 1 | `6.1`, `5.6` |
-| `6.3` | 비용 리포트 · 제출 문서 | 관리형 대비 비용 비교 (NAT · 인터페이스 엔드포인트 포함), 제출용 README.md · 산출물 캡처 | 전원 | 1 | `6.2` |
+| `1.0` | **기획** | 본 문서 Spec Freeze | 공동 | 2 | - |
+| `1.1` | 요구사항 · AC 정의 | `0`, `1` 장 확정 | 공동 | 1 | - |
+| `1.2` | 아키텍처 · 화면 설계 | `3`, `4-0` 장 확정, 와이어프레임 | 공동 | 1 | `1.1` |
+| `1.3` | AI 명세 리뷰 반영 · LLM 모델 선정 | `5` 장 반영, LLM 모델 · 호출 비용 상한 결정 | 공동 | 1 | `1.1` |
+| `1.4` | TourAPI 운영계정 활용 신청 | 신청 제출 (마일스톤, 승인 대기는 일정 밖) | 공동 | 0 | `1.1` |
+| `2.0` | **인프라 (IaC)** | `terraform apply` 로 전체 환경 생성, Agent 저장소 배포 경로 | 공동 | 7 | `1.2` |
+| `2.1` | Terraform state 부트스트랩 · 네트워크 · Bastion · NAT Instance | state 용 S3 + DynamoDB 잠금 생성, VPC · 서브넷 · 라우팅 · S3 Gateway 엔드포인트, NAT 자동 복구, Bastion 접속 확인 | 공동 | 1 | `1.2` |
+| `2.2` | 데이터 계층 EC2 · Nginx stream | PostgreSQL + PgBouncer (transaction, L1 워치독) · Redis · MongoDB · Nginx `stream` (PgBouncer · PG 직결 포트 · Redis 중계) 기동, EC2 auto-recovery, 백업 스크립트 (WAL 아카이브 → S3) | 공동 | 3 | `2.1` |
+| `2.3` | ECS (Fargate) · ALB · ECR · CI/CD | GitHub Actions → ECR → ECS 배포 성공, `ignore_changes = [desired_count]`, `/internal/*` ALB 비노출, Cloud Map 등록 | 공동 | 2 | `2.2` |
+| `2.4` | Agent 저장소 생성 · CI/CD | `00sUltimate` 조직에 Agent 저장소 생성, GitHub Actions → Agent EC2 배포 성공 | 공동 | 1 | `2.3`, `1.3` |
+| `3.0` | **여행 서비스 BE** | `F01`~`F06` AC 통과 | 공동 | 7 | `1.3` |
+| `3.1` | Spring Security · JWT · `F01` 회원 · Micrometer 노출 | 인증 API 통합 테스트 통과, `4-3` JWT 계약 · `4-8` 의 `ERR_*` 응답 (EntryPoint · AccessDeniedHandler), ADMIN 부트스트랩, `micrometer-registry-prometheus` 추가 · `/actuator/prometheus` 노출 | 공동 | 2 | `1.3` |
+| `3.2` | `F06` TourAPI 적재 배치 | 1개 지역 전체 적재 + `areaBasedSyncList2` 증분 · `is_visible` · `overview` step 확인, `area_code` 적재 | 공동 | 2 | `3.1` |
+| `3.3` | `F02` · `F03` 관광지 조회 · 지역 코드 | 필터 · 페이지 · 좌표 응답, `GET /api/v1/areas`, 목록 캐시 | 공동 | 1 | `3.2` |
+| `3.4` | `F04` 리뷰 · `F05` 일정 | 소유권 · 트랜잭션 · 항목 추가 API · 락다운 503 처리 | 공동 | 2 | `3.3` |
+| `4.0` | **FE** | `S01`~`S07` 4상태 구현 (`S08` 은 `7.3`) | 공동 | 6 | `3.4`, `1.2` |
+| `4.1` | `S01`~`S05` 서비스 화면 | 실 API 연동, 카카오맵 마커 (좌표 없으면 목록만) · 일차별 경로, 일정에 추가 모달 | 공동 | 4 | `3.4`, `1.2` |
+| `4.2` | `S06` · `S07` AIOps 콘솔 (Mock 선연동) | 상태 바 · 승인 · 롤백 · 수동 조치 완료 표시 동작 | 공동 | 2 | `4.1` |
+| `5.0` | **관측 · AIOps** | `A01`~`A08` AC 통과 | 공동 | 11 | `2.4`, `3.1` |
+| `5.1` | `A01` 수집 · 대시보드 | 모든 exporter (nginx 포함) · cloudwatch_exporter (ALB · ECS) · WAS Micrometer (Cloud Map DNS SD) Grafana 표시 | 공동 | 2 | `2.4`, `3.1` |
+| `5.2` | Alertmanager 설정 | 후보 감지 규칙, Agent 웹훅 (bearer 토큰 · 보안 그룹), Redis · Nginx 알림 전용 라우트 | 공동 | 1 | `5.1` |
+| `5.3` | 예비 부하측정 (태스크당 처리량) | Bastion k6 로 태스크당 처리량 측정 → 정책 v1 임계값 초안 | 공동 | 1 | `5.2`, `3.3` |
+| `5.4` | `A02` 판정 · 점수화 · 트리거 | 이벤트 수명주기 · 부분 유니크 인덱스, 부하로 이벤트 1회 생성 · 중복 제거 확인 | 공동 | 2 | `4.1`, `5.2`, `2.4` |
+| `5.5` | `A03` · `A04` AI 판단 · 가드레일 | 계약 위반 · 범위 위반 · 뮤텍스 · L3 권고 · fail-closed · LLM 전송 전 비밀값 제외 테스트 통과 | 공동 | 2 | `5.4`, `1.3` |
+| `5.6` | `A05` · `A06` · `A07` 실행 · 검증 · 롤백 | DRY_RUN → AUTO 전환 후 `SC2` · `SC3` 재현, 워치독 원복 · CAS 롤백 · `ESCALATED` 확인, L3 런북 문서 | 공동 | 2 | `5.5`, `5.3` |
+| `5.7` | `A08` 콘솔 API · Agent JWT 검증 | 상태 · 지표 시계열 · 승인 재검증 `409` · 만료 · 수동 조치 완료 · 실행 모드 전환, `4-3` · `4-8` 계약대로 Agent 측 JWT 검증 · `ERR_*` 응답 | 공동 | 1 | `5.6` |
+| `6.0` | **통합 · 검증** | 부하테스트 리포트, 제출 문서 | 공동 | 5 | `3.4`, `4.2`, `5.7` |
+| `6.1` | FE-BE 연동 · AC 통합 테스트 | 전 Must 기능 AC 체크리스트 통과 | 공동 | 2 | `3.4`, `4.2`, `5.7` |
+| `6.2` | 부하테스트 (Bastion, k6) · 임계값 확정 | 태스크당 처리량 재측정 → 정책 임계값 확정, `SC2` · `SC3` 시연 | 공동 | 2 | `6.1`, `5.6` |
+| `6.3` | 비용 리포트 · 제출 문서 | 관리형 대비 비용 비교 (NAT · 인터페이스 엔드포인트 포함), 제출용 README.md · 산출물 캡처 | 공동 | 1 | `6.2` |
+| `7.0` | **Must 이후 단계 (Should · Could)** | Should · Could 기능 구현 | 공동 | 14 | `4.2`, `5.6` |
+| `7.1` | `A10` 저부하 스케일 인 `[Should]` | 축소 점수 · 악화 시 즉시 원복 확인, `SCALE_IN` 허용 조치 편입 | 공동 | 1 | `5.6` |
+| `7.2` | 백업 · 복구 리허설 `[Should]` | PostgreSQL · MongoDB 복원, Nginx EC2 복구로 `NF2` RPO · RTO `[가정]` 검증 | 공동 | 1 | `4.2`, `2.2` |
+| `7.3` | `A09` 정책 편집 · 버전 되돌리기 (`S08` 포함) `[Should]` | 정책 저장 · `activate` 되돌리기 · `ERR_POLICY_INVALID` | 공동 | 3 | `5.7`, `7.1` |
+| `7.4` | `lock_timeout` · `statement_timeout` 강화 `[Could]` | 장기 락 자동 종료 설정 · 부하 재검증 | 공동 | 1 | `6.2`, `7.3` |
+| `7.5` | `F07` 사진 갤러리 `[Could]` | AC 작성 후 구현 | 공동 | 2 | `6.3` |
+| `7.6` | `A12` 외부 알림 `[Could]` | AC 작성 후 구현 (결정 · 실행 · 롤백 통지) | 공동 | 1 | `7.4` |
+| `7.7` | `A11` PostgreSQL 읽기 복제본 스케일 `[Could]` | AC 작성 후 구현 (복제 자동화 포함) | 공동 | 3 | `7.6` |
 
 ### 6-2. 간트 차트 (Mermaid)
 
 ```mermaid
 gantt
-    title Endless Trip 개발 일정 ([가정] 2026-12-10 ~ 2027-01-06)
+    title Endless Trip 목표 일정 (2026-12-10 시작, 공동 작업)
     dateFormat YYYY-MM-DD
     excludes weekends, 2026-12-25, 2027-01-01
 
-    section 전원
+    section 기획
     1.1 요구사항 · AC              :active, t11, 2026-12-10, 1d
-    6.1 FE-BE 연동 · AC 테스트     :crit, t61, after t34 t42 t57, 1d
-    6.2 부하테스트 · 임계값 확정   :crit, t62, after t61 t56, 1d
-    6.3 비용 리포트 · 제출 문서    :t63, after t62, 1d
-
-    section BE·AIOps
-    1.3 AI 명세 리뷰 · LLM 선정    :t13, after t11, 1d
+    1.2 아키텍처 · 화면 설계       :t12, after t11, 1d
+    1.3 AI 명세 리뷰 · LLM 모델 선정 :t13, after t11, 1d
     1.4 TourAPI 운영계정 신청      :milestone, m14, after t11, 0d
+
+    section 인프라 (IaC)
+    2.1 TF state · 네트워크 · NAT  :t21, after t12, 1d
+    2.2 데이터 계층 · Nginx stream :t22, after t21, 3d
+    2.3 ECS · ALB · ECR · CI/CD    :t23, after t22, 2d
+    2.4 Agent 저장소 · CI/CD       :t24, after t23 t13, 1d
+
+    section 여행 서비스 BE
     3.1 Security · JWT · F01       :t31, after t13, 2d
     3.2 F06 TourAPI 배치           :t32, after t31, 2d
     3.3 F02 · F03 조회 · 지역 코드 :t33, after t32, 1d
     3.4 F04 리뷰 · F05 일정        :t34, after t33, 2d
-    5.4 A02 판정 · 트리거          :t54, after t34 t52, 1d
-    5.5 A03 · A04 판단 · 가드레일  :t55, after t54 t13, 2d
-    5.6 A05~A07 실행 · 롤백        :t56, after t55 t53, 2d
-    5.7 A08 콘솔 API               :t57, after t56, 1d
 
-    section FE·Infra
-    1.2 아키텍처 · 화면 설계       :t12, after t11, 1d
-    2.1 TF state · 네트워크 · NAT  :t21, after t12, 1d
-    2.2 데이터 계층 EC2            :t22, after t21, 2d
-    2.3 ECS · ALB · CI/CD          :t23, after t22, 2d
-    5.1 A01 수집 · 대시보드        :t51, after t23 t31, 1d
+    section FE
+    4.1 S01~S05 서비스 화면        :t41, after t34 t12, 4d
+    4.2 S06 · S07 AIOps 콘솔       :t42, after t41, 2d
+
+    section 관측 · AIOps
+    5.1 A01 수집 · 대시보드        :t51, after t24 t31, 2d
     5.2 Alertmanager 설정          :t52, after t51, 1d
     5.3 예비 부하측정              :t53, after t52 t33, 1d
-    4.1 S01~S05 서비스 화면        :t41, after t53 t12, 3d
-    4.2 S06 · S07 AIOps 콘솔       :t42, after t41, 2d
+    5.4 A02 판정 · 트리거          :t54, after t41 t52 t24, 2d
+    5.5 A03 · A04 판단 · 가드레일  :t55, after t54 t13, 2d
+    5.6 A05~A07 실행 · 롤백        :t56, after t55 t53, 2d
+    5.7 A08 콘솔 API · Agent JWT   :t57, after t56, 1d
+
+    section 통합 및 검증
+    6.1 FE-BE 연동 · AC 테스트     :crit, t61, after t34 t42 t57, 2d
+    6.2 부하테스트 · 임계값 확정   :crit, t62, after t61 t56, 2d
+    6.3 비용 리포트 · 제출 문서    :t63, after t62, 1d
+
+    section Must 이후 (Should · Could)
+    7.1 A10 저부하 스케일 인       :t71, after t56, 1d
+    7.2 백업 · 복구 리허설         :t72, after t42 t22, 1d
+    7.3 A09 정책 편집 · S08        :t73, after t57 t71, 3d
+    7.4 lock_timeout 강화          :t74, after t62 t73, 1d
+    7.5 F07 사진 갤러리            :t75, after t63, 2d
+    7.6 A12 외부 알림              :t76, after t74, 1d
+    7.7 A11 읽기 복제본            :t77, after t76, 3d
 ```
 
 ### 6-3. 일정표 (간트 계산 기준)
@@ -1311,46 +1367,43 @@ gantt
 | `1.0` | 기획 | 2026-12-10 | 2026-12-11 | 30% | - |
 | `1.1` | 요구사항 · AC 정의 | 2026-12-10 | 2026-12-10 | 80% | - |
 | `1.2` | 아키텍처 · 화면 설계 | 2026-12-11 | 2026-12-11 | 30% | `1.1` |
-| `1.3` | AI 명세 리뷰 반영 · LLM 선정 · Agent 저장소 결정 | 2026-12-11 | 2026-12-11 | 50% | `1.1` |
+| `1.3` | AI 명세 리뷰 반영 · LLM 모델 선정 | 2026-12-11 | 2026-12-11 | 50% | `1.1` |
 | `1.4` | TourAPI 운영계정 활용 신청 (마일스톤) | 2026-12-11 | 2026-12-11 | 0% | `1.1` |
-| `2.0` | 인프라 (IaC) | 2026-12-14 | 2026-12-18 | 0% | `1.2` |
+| `2.0` | 인프라 (IaC) | 2026-12-14 | 2026-12-22 | 0% | `1.2` |
 | `2.1` | Terraform state 부트스트랩 · 네트워크 · Bastion · NAT | 2026-12-14 | 2026-12-14 | 0% | `1.2` |
-| `2.2` | 데이터 계층 EC2 | 2026-12-15 | 2026-12-16 | 0% | `2.1` |
-| `2.3` | ECS (Fargate) · ALB · ECR · CI/CD | 2026-12-17 | 2026-12-18 | 0% | `2.2` |
+| `2.2` | 데이터 계층 EC2 · Nginx stream | 2026-12-15 | 2026-12-17 | 0% | `2.1` |
+| `2.3` | ECS (Fargate) · ALB · ECR · CI/CD | 2026-12-18 | 2026-12-21 | 0% | `2.2` |
+| `2.4` | Agent 저장소 생성 · CI/CD | 2026-12-22 | 2026-12-22 | 0% | `2.3` `1.3` |
 | `3.0` | 여행 서비스 BE | 2026-12-14 | 2026-12-22 | 5% (프로젝트 골격 완료) | `1.3` |
 | `3.1` | Spring Security · JWT · `F01` · Micrometer 노출 | 2026-12-14 | 2026-12-15 | 0% | `1.3` |
 | `3.2` | `F06` TourAPI 적재 배치 | 2026-12-16 | 2026-12-17 | 0% | `3.1` |
 | `3.3` | `F02` · `F03` 관광지 조회 · 지역 코드 | 2026-12-18 | 2026-12-18 | 0% | `3.2` |
 | `3.4` | `F04` 리뷰 · `F05` 일정 | 2026-12-21 | 2026-12-22 | 0% | `3.3` |
-| `4.0` | FE | 2026-12-24 | 2026-12-31 | 0% | `5.3` |
-| `4.1` | `S01`~`S05` 서비스 화면 | 2026-12-24 | 2026-12-29 | 0% | `5.3` `1.2` |
+| `4.0` | FE | 2026-12-23 | 2026-12-31 | 0% | `3.4` `1.2` |
+| `4.1` | `S01`~`S05` 서비스 화면 | 2026-12-23 | 2026-12-29 | 0% | `3.4` `1.2` |
 | `4.2` | `S06` · `S07` AIOps 콘솔 | 2026-12-30 | 2026-12-31 | 0% | `4.1` |
-| `5.0` | 관측 · AIOps | 2026-12-21 | 2026-12-31 | 0% | `2.3` `3.1` |
-| `5.1` | `A01` 수집 · 대시보드 | 2026-12-21 | 2026-12-21 | 0% | `2.3` `3.1` |
-| `5.2` | Alertmanager 설정 | 2026-12-22 | 2026-12-22 | 0% | `5.1` |
-| `5.3` | 예비 부하측정 (태스크당 처리량) | 2026-12-23 | 2026-12-23 | 0% | `5.2` `3.3` |
-| `5.4` | `A02` 판정 · 점수화 · 트리거 | 2026-12-23 | 2026-12-23 | 0% | `3.4` `5.2` |
-| `5.5` | `A03` · `A04` AI 판단 · 가드레일 | 2026-12-24 | 2026-12-28 | 0% | `5.4` `1.3` |
-| `5.6` | `A05` · `A06` · `A07` 실행 · 검증 · 롤백 | 2026-12-29 | 2026-12-30 | 0% | `5.5` `5.3` |
-| `5.7` | `A08` 콘솔 API | 2026-12-31 | 2026-12-31 | 0% | `5.6` |
-| `6.0` | 통합 · 검증 | 2027-01-04 | 2027-01-06 | 0% | `3.4` `4.2` `5.7` |
-| `6.1` | FE-BE 연동 · AC 통합 테스트 | 2027-01-04 | 2027-01-04 | 0% | `3.4` `4.2` `5.7` |
-| `6.2` | 부하테스트 · 임계값 확정 | 2027-01-05 | 2027-01-05 | 0% | `6.1` `5.6` |
-| `6.3` | 비용 리포트 · 제출 문서 | 2027-01-06 | 2027-01-06 | 0% | `6.2` |
+| `5.0` | 관측 · AIOps | 2026-12-23 | 2027-01-08 | 0% | `2.4` `3.1` |
+| `5.1` | `A01` 수집 · 대시보드 | 2026-12-23 | 2026-12-24 | 0% | `2.4` `3.1` |
+| `5.2` | Alertmanager 설정 | 2026-12-28 | 2026-12-28 | 0% | `5.1` |
+| `5.3` | 예비 부하측정 (태스크당 처리량) | 2026-12-29 | 2026-12-29 | 0% | `5.2` `3.3` |
+| `5.4` | `A02` 판정 · 점수화 · 트리거 | 2026-12-30 | 2026-12-31 | 0% | `4.1` `5.2` `2.4` |
+| `5.5` | `A03` · `A04` AI 판단 · 가드레일 | 2027-01-04 | 2027-01-05 | 0% | `5.4` `1.3` |
+| `5.6` | `A05` · `A06` · `A07` 실행 · 검증 · 롤백 | 2027-01-06 | 2027-01-07 | 0% | `5.5` `5.3` |
+| `5.7` | `A08` 콘솔 API · Agent JWT 검증 | 2027-01-08 | 2027-01-08 | 0% | `5.6` |
+| `6.0` | 통합 · 검증 | 2027-01-11 | 2027-01-15 | 0% | `3.4` `4.2` `5.7` |
+| `6.1` | FE-BE 연동 · AC 통합 테스트 | 2027-01-11 | 2027-01-12 | 0% | `3.4` `4.2` `5.7` |
+| `6.2` | 부하테스트 · 임계값 확정 | 2027-01-13 | 2027-01-14 | 0% | `6.1` `5.6` |
+| `6.3` | 비용 리포트 · 제출 문서 | 2027-01-15 | 2027-01-15 | 0% | `6.2` |
+| `7.0` | Must 이후 단계 (Should · Could) | 2027-01-04 | 2027-01-21 | 0% | `4.2` `5.6` |
+| `7.1` | `A10` 저부하 스케일 인 | 2027-01-08 | 2027-01-08 | 0% | `5.6` |
+| `7.2` | 백업 · 복구 리허설 | 2027-01-04 | 2027-01-04 | 0% | `4.2` `2.2` |
+| `7.3` | `A09` 정책 편집 · 버전 되돌리기 (`S08`) | 2027-01-11 | 2027-01-13 | 0% | `5.7` `7.1` |
+| `7.4` | `lock_timeout` · `statement_timeout` 강화 | 2027-01-15 | 2027-01-15 | 0% | `6.2` `7.3` |
+| `7.5` | `F07` 사진 갤러리 | 2027-01-18 | 2027-01-19 | 0% | `6.3` |
+| `7.6` | `A12` 외부 알림 | 2027-01-18 | 2027-01-18 | 0% | `7.4` |
+| `7.7` | `A11` 읽기 복제본 스케일 | 2027-01-19 | 2027-01-21 | 0% | `7.6` |
 
-> 상위 작업 (`x.0`) 의 기간은 하위 작업의 가장 이른 시작일 ~ 가장 늦은 마감일입니다. 예상기간은 영업일 기준입니다.
-
-### 6-4. 버퍼 이후 (4주 일정 밖)
-
-4주 안에 Must 를 먼저 배치하고 남는 날이 없어 아래 Should · Could 작업은 일정을 잡지 않았습니다. 일정이 앞당겨지거나 `5-1` 에서 기간이 조정되면 이 순서로 넣습니다.
-
-| WBS Code | 작업명 | 우선순위 | 산출물 / 완료기준 | 담당 | 예상기간(일) | 선행작업 |
-| :---: | :--- | :---: | :--- | :---: | :---: | :---: |
-| `7.1` | `A10` 저부하 스케일 인 | `[Should]` | 축소 점수 · 악화 시 즉시 원복 확인 | BE·AIOps | 1 | `5.6` |
-| `7.2` | 백업 · 복구 리허설 | `[Should]` | PostgreSQL · MongoDB 복원으로 `NF2` RPO · RTO `[가정]` 검증 | FE·Infra | 1 | `2.2` |
-| `7.3` | `A09` 정책 편집 · 버전 되돌리기 (`S08` 포함) | `[Should]` | 정책 저장 · `activate` 되돌리기 · `ERR_POLICY_INVALID` | BE·AIOps, FE·Infra | 2 | `5.7`, `4.2` |
-| `7.4` | `lock_timeout` · `statement_timeout` 강화 | `[Could]` | 장기 락 자동 종료 설정 · 부하 재검증 | BE·AIOps | 1 | `6.2` |
-| `7.5` | `F07` 사진 갤러리 · `A11` 읽기 복제본 · `A12` 외부 알림 | `[Could]` | 각 기능 AC 작성 후 구현 | 미정 | 미정 | `6.3` |
+> 상위 작업 (`x.0`) 의 기간은 하위 작업의 가장 이른 시작일 ~ 가장 늦은 마감일이고, 예상기간은 그 사이의 영업일 수입니다.
 
 ---
 
@@ -1359,7 +1412,7 @@ gantt
 | 공식 제출 산출물 | `PROJECT_SPEC.md` 원본 섹션 | 제출 형태 (추출/변환) |
 | :--- | :--- | :--- |
 | **① README.md (요구사항 정의서)** | `0. 프로젝트 개요`, `1-1` 기능 요구사항 · `1-2` 비기능 요구사항 표, `1. 인수 조건(AC)` | **제출용 README.md 를 별도로 작성** (저장소의 개발용 README 와 구분), 마크다운 표 / PDF 내보내기 |
-| **② WBS** | `6-1. WBS`, `6-4. 버퍼 이후` | 마크다운 표 (WBS Code · 작업명 · 산출물/완료기준 · 담당자 · 예상기간 · 선행작업) |
+| **② WBS** | `6-1. WBS` | 마크다운 표 (WBS Code · 작업명 · 산출물/완료기준 · 담당자 · 예상기간 · 선행작업) |
 | **③ 간트 차트** | `6-2. 간트 차트`, `6-3. 일정표` | Mermaid 렌더링 캡처 + 표 (ID · 작업 내용 · 시작일 · 마감일 · 달성도 % · 선행작업) |
 | **④ 유스케이스 다이어그램** | `2. 유스케이스 다이어그램` | Mermaid / GitLab 렌더링 캡처 |
 | **⑤ 화면 설계 파일** | `3. 화면 설계 (와이어프레임)` | 와이어프레임 → Figma 시안 캡처 / PDF |
