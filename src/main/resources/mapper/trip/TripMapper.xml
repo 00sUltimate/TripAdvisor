@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ultimate00s.tripadvisor.trip.infrastructure.persistence.TripMapper">
+
+    <sql id="planColumns">
+        plan_id, member_id, title, start_date, end_date, created_at
+    </sql>
+
+    <!-- 불변 record 라 useGeneratedKeys 대신 RETURNING 으로 키를 받는다 -->
+    <select id="insertPlan" resultType="long" flushCache="true">
+        INSERT INTO trip_plan (member_id, title, start_date, end_date)
+        VALUES (#{memberId}, #{title}, #{startDate}, #{endDate})
+        RETURNING plan_id
+    </select>
+
+    <select id="findPlanById" resultType="com.ultimate00s.tripadvisor.trip.domain.TripPlan">
+        SELECT <include refid="planColumns"/> FROM trip_plan WHERE plan_id = #{planId}
+    </select>
+
+    <select id="findPlanByIdForUpdate" resultType="com.ultimate00s.tripadvisor.trip.domain.TripPlan"
+            flushCache="true" useCache="false">
+        SELECT <include refid="planColumns"/> FROM trip_plan WHERE plan_id = #{planId}
+        FOR UPDATE
+    </select>
+
+    <update id="updatePlan">
+        UPDATE trip_plan
+        SET title = #{title}, start_date = #{startDate}, end_date = #{endDate}, updated_at = now()
+        WHERE plan_id = #{planId}
+    </update>
+
+    <delete id="deletePlan">
+        DELETE FROM trip_plan WHERE plan_id = #{planId}
+    </delete>
+
+    <select id="findPlansByMemberId" resultType="com.ultimate00s.tripadvisor.trip.domain.TripPlanSummary">
+        SELECT p.plan_id, p.title, p.start_date, p.end_date,
+               (SELECT count(*)::int FROM trip_item i WHERE i.plan_id = p.plan_id) AS place_count,
+               p.created_at
+        FROM trip_plan p
+        WHERE p.member_id = #{memberId}
+        ORDER BY p.created_at DESC, p.plan_id DESC
+    </select>
+
+    <select id="findItemsByPlanId" resultType="com.ultimate00s.tripadvisor.trip.domain.TripItem">
+        SELECT i.item_id, i.day_no, i.seq, i.place_id, pl.title, pl.lat, pl.lng, i.memo
+        FROM trip_item i JOIN place pl ON pl.place_id = i.place_id
+        WHERE i.plan_id = #{planId}
+        ORDER BY i.day_no, i.seq
+    </select>
+
+    <select id="countUsablePlaces" resultType="int">
+        SELECT count(*)::int FROM place pl
+        WHERE pl.place_id IN
+        <foreach collection="placeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        AND (pl.is_visible
+             OR EXISTS (SELECT 1 FROM trip_item i
+                        WHERE i.plan_id = #{planId,jdbcType=BIGINT} AND i.place_id = pl.place_id))
+    </select>
+
+    <insert id="insertItems">
+        INSERT INTO trip_item (plan_id, day_no, seq, place_id, memo) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (#{planId}, #{item.dayNo}, #{item.seq}, #{item.placeId}, #{item.memo,jdbcType=VARCHAR})
+        </foreach>
+    </insert>
+
+    <delete id="deleteItemsByPlanId">
+        DELETE FROM trip_item WHERE plan_id = #{planId}
+    </delete>
+
+    <select id="countItemsOfDay" resultType="int">
+        SELECT count(*)::int FROM trip_item WHERE plan_id = #{planId} AND day_no = #{dayNo}
+    </select>
+
+    <select id="nextSeq" resultType="int">
+        SELECT COALESCE(max(seq), 0) + 1 FROM trip_item WHERE plan_id = #{planId} AND day_no = #{dayNo}
+    </select>
+
+    <select id="insertItem" resultType="long" flushCache="true">
+        INSERT INTO trip_item (plan_id, day_no, seq, place_id, memo)
+        VALUES (#{planId}, #{dayNo}, #{seq}, #{placeId}, #{memo,jdbcType=VARCHAR})
+        RETURNING item_id
+    </select>
+</mapper>
