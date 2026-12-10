@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ultimate00s.tripadvisor.review.infrastructure.persistence.ReviewMapper">
+
+    <sql id="reviewColumns">
+        r.review_id, r.place_id, r.member_id, m.nickname, r.rating, r.content, r.created_at, r.updated_at
+    </sql>
+
+    <select id="existsVisiblePlace" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM place WHERE place_id = #{placeId} AND is_visible)
+    </select>
+
+    <!-- 읽고-쓰기 대신 원자적 증감이라 동시 작성에도 집계가 유실되지 않는다 -->
+    <update id="addReviewToVisiblePlace">
+        UPDATE place
+        SET review_count = review_count + 1, rating_sum = rating_sum + #{rating}
+        WHERE place_id = #{placeId} AND is_visible
+    </update>
+
+    <update id="adjustPlaceStats">
+        UPDATE place
+        SET review_count = review_count + #{countDelta}, rating_sum = rating_sum + #{ratingDelta}
+        WHERE place_id = #{placeId}
+    </update>
+
+    <!-- 불변 record 라 useGeneratedKeys 대신 RETURNING 으로 키를 받는다 -->
+    <select id="insert" resultType="long" flushCache="true">
+        INSERT INTO review (place_id, member_id, rating, content)
+        VALUES (#{placeId}, #{memberId}, #{rating}, #{content})
+        RETURNING review_id
+    </select>
+
+    <select id="findById" resultType="com.ultimate00s.tripadvisor.review.domain.Review">
+        SELECT <include refid="reviewColumns"/>
+        FROM review r JOIN member m ON m.member_id = r.member_id
+        WHERE r.review_id = #{reviewId}
+    </select>
+
+    <!-- OF r: join 한 member 행까지 잠그지 않는다 -->
+    <select id="findByIdForUpdate" resultType="com.ultimate00s.tripadvisor.review.domain.Review"
+            flushCache="true" useCache="false">
+        SELECT <include refid="reviewColumns"/>
+        FROM review r JOIN member m ON m.member_id = r.member_id
+        WHERE r.review_id = #{reviewId}
+        FOR UPDATE OF r
+    </select>
+
+    <update id="update">
+        UPDATE review
+        SET rating = COALESCE(#{rating,jdbcType=SMALLINT}, rating),
+            content = COALESCE(#{content,jdbcType=VARCHAR}, content),
+            updated_at = now()
+        WHERE review_id = #{reviewId}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM review WHERE review_id = #{reviewId}
+    </delete>
+
+    <select id="findByPlaceId" resultType="com.ultimate00s.tripadvisor.review.domain.Review">
+        SELECT <include refid="reviewColumns"/>
+        FROM review r JOIN member m ON m.member_id = r.member_id
+        WHERE r.place_id = #{placeId}
+        ORDER BY r.created_at DESC, r.review_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByPlaceId" resultType="long">
+        SELECT count(*) FROM review WHERE place_id = #{placeId}
+    </select>
+</mapper>
