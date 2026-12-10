@@ -6,6 +6,7 @@ Spring Boot 4 + MyBatis + PostgreSQL 기반 관광지 서비스 (Java 27).
 ```
 com.ultimate00s.tripadvisor
 ├── common/error/            # ErrorCode, BusinessException, GlobalExceptionHandler
+├── common/config/           # SecurityConfig (JWT 필터 체인), JwtProperties
 └── place · member · review · trip/   # 바운디드 컨텍스트 (관광지 · 회원 · 리뷰 · 여행 일정)
     ├── domain/
     ├── application/
@@ -23,7 +24,8 @@ com.ultimate00s.tripadvisor
 
 ## 로컬 실행
 ```
-cp .env.example .env && docker compose up --build
+cp .env.example .env   # JWT_SECRET 을 채운다 (비어 있으면 기동 실패, 생성 방법은 .env.example 주석)
+docker compose up --build
 curl localhost:8080/actuator/health
 ```
 

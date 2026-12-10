@@ -2,9 +2,17 @@ package com.ultimate00s.tripadvisor.common.error;
 
 import org.springframework.http.HttpStatus;
 
+/** 상수명이 곧 응답의 {@code code} 값이다 (명세 4-8 에러 코드 표). */
 public enum ErrorCode {
-    NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
+    ERR_INVALID_INPUT(HttpStatus.BAD_REQUEST, "Invalid request"),
+    ERR_UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
+    ERR_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
+    ERR_INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "Invalid refresh token"),
+    ERR_FORBIDDEN(HttpStatus.FORBIDDEN, "Access denied"),
+    ERR_NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
+    ERR_METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
+    ERR_EMAIL_DUPLICATED(HttpStatus.CONFLICT, "Email already registered"),
+    ERR_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
 
     private final HttpStatus status;
     private final String message;

@@ -12,7 +12,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest
+// 테스트 전용 서명키 (실제 비밀 아님)
+@SpringBootTest(properties = "JWT_SECRET=test-only-jwt-secret-0123456789abcdef")
 @Testcontainers
 class TripAdvisorApplicationTests {
 
