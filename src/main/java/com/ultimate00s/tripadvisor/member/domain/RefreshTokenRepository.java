@@ -15,4 +15,7 @@ public interface RefreshTokenRepository {
     void revokeAllByMemberId(Long memberId, OffsetDateTime revokedAt);
 
     void revokeByHashAndMemberId(String tokenHash, Long memberId, OffsetDateTime revokedAt);
+
+    /** expires_at 이 now 보다 앞선 행을 최대 limit 건 지운다 (폐기 여부는 보지 않는다). 지운 건수를 돌려준다. */
+    int deleteExpired(OffsetDateTime now, int limit);
 }
