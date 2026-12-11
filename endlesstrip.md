@@ -764,7 +764,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | NAT Instance | NAT Gateway | 소스/대상 확인 해제, EC2 자동 복구. 단일 장애점 → 장애 시 아래 "NAT 장애 영향" 참고 |
 | PostgreSQL | RDS | EC2 auto-recovery (EBS 유지), 백업 (WAL 아카이브 → S3, 정기 base backup), 복제, 패치. ASG 로 묶지 않음 |
-| Nginx (stream) | — (관리형 대응 없음, DB 앞 TCP 프록시) | EC2 auto-recovery, nginx exporter (`stub_status`) · node_exporter 모니터링, 설정은 Terraform · user data 로 재생성 가능하게 관리. **단일 장애점**: 장애 시 앱의 PostgreSQL · Redis 연결이 전부 끊김 (서비스 쓰기 · 읽기 중단, Redis 플래그 · 캐시는 fail-open). 대책: auto-recovery, `critical` 알림 (알림 전용) 후 운영자 확인, 복구 목표는 `NF2` RTO 안 |
+| Nginx (stream) | — (관리형 대응 없음, DB 앞 TCP 프록시) | EC2 auto-recovery, nginx exporter (`stub_status`) · node_exporter 모니터링, 설정은 컨테이너 이미지 (`00sUltimate/DockerSource`) 로 재생성 가능하게 관리. **단일 장애점**: 장애 시 앱의 PostgreSQL · Redis 연결이 전부 끊김 (서비스 쓰기 · 읽기 중단, Redis 플래그 · 캐시는 fail-open). 대책: auto-recovery, `critical` 알림 (알림 전용) 후 운영자 확인, 복구 목표는 `NF2` RTO 안 |
 | PgBouncer | RDS Proxy | pool mode `transaction`, L1 워치독 (systemd timer), 관리 콘솔 접근 통제 |
 | Redis | ElastiCache | 메모리 상한, 재생성 가능한 데이터만 (쓰기 모드 플래그 · 목록 캐시). `maxmemory-policy noeviction` — 축출 정책은 플래그도 지워 L2 를 조용히 해제하므로, 메모리가 차면 새 쓰기만 거부한다 (캐시 put 실패는 fail-open, 플래그 SET 실패는 Agent 에 오류로 드러남) |
 | MongoDB | DocumentDB | replica set 구성, EC2 auto-recovery, 일 1회 백업. 드라이버 직접 연결 (Nginx 미경유). AIOps 저장소로 유지 (`5-1` 결정) |
@@ -1247,6 +1247,7 @@ CREATE TABLE trip_item (
 | DB 락다운 단계 정의 | L1 · L2 자동, L3 운영자 수동 런북 (TTL 등 수치는 `[가정]` 유지) | 2026-12-10 | 팀 | `1-10` |
 | 프로젝트 기간 · 담당 | 고정 마감 없이 빠르게 진행 (2026-12-10 시작). jiho · juhyun 공동 작업, 역할 구분 없음 | 2026-12-10 | 팀 | `0`, `6` |
 | Agent 저장소 구성 | GitHub 조직 `00sUltimate` 아래 별도 저장소. 코드 공유 없이 `4-3` (JWT) · `4-8` (에러) 를 공통 계약으로 따름 | 2026-12-10 | 팀 | `1-9`, `4-3`, `4-8`, WBS `2.4` |
+| 데이터 계층 저장소 (D-022) | PostgreSQL · PgBouncer · Redis · MongoDB · Nginx `stream` 은 이 저장소가 아니라 `00sUltimate/DockerSource` 에서 컨테이너 이미지 (Dockerfile + 설정) 로 관리. 비밀값은 실행 시 주입. EC2 생성 Terraform 은 별도 관리 | 2026-12-11 | 팀 | `4-0`, WBS `2.2` |
 
 #### 남은 미결 · 확인 필요
 
@@ -1274,7 +1275,7 @@ CREATE TABLE trip_item (
 | `1.4` | TourAPI 운영계정 활용 신청 | 신청 제출 (마일스톤, 승인 대기는 일정 밖) | 공동 | 0 | `1.1` |
 | `2.0` | **인프라 (IaC)** | `terraform apply` 로 전체 환경 생성, Agent 저장소 배포 경로 | 공동 | 7 | `1.2` |
 | `2.1` | Terraform state 부트스트랩 · 네트워크 · Bastion · NAT Instance | state 용 S3 + DynamoDB 잠금 생성, VPC · 서브넷 · 라우팅 · S3 Gateway 엔드포인트, NAT 자동 복구, Bastion 접속 확인 | 공동 | 1 | `1.2` |
-| `2.2` | 데이터 계층 EC2 · Nginx stream | PostgreSQL + PgBouncer (transaction, L1 워치독) · Redis · MongoDB · Nginx `stream` (PgBouncer · PG 직결 포트 · Redis 중계) 기동, EC2 auto-recovery, 백업 스크립트 (WAL 아카이브 → S3) | 공동 | 3 | `2.1` |
+| `2.2` | 데이터 계층 EC2 · Nginx stream | PostgreSQL + PgBouncer (transaction, L1 워치독) · Redis · MongoDB · Nginx `stream` (PgBouncer · PG 직결 포트 · Redis 중계) 기동 (이미지 · 설정은 `00sUltimate/DockerSource` 저장소), EC2 auto-recovery, 백업 스크립트 (WAL 아카이브 → S3) | 공동 | 3 | `2.1` |
 | `2.3` | ECS (Fargate) · ALB · ECR · CI/CD | GitHub Actions → ECR → ECS 배포 성공, `ignore_changes = [desired_count]`, `/internal/*` ALB 비노출, Cloud Map 등록 | 공동 | 2 | `2.2` |
 | `2.4` | Agent 저장소 생성 · CI/CD | `00sUltimate` 조직에 Agent 저장소 생성, GitHub Actions → Agent EC2 배포 성공 | 공동 | 1 | `2.3`, `1.3` |
 | `3.0` | **여행 서비스 BE** | `F01`~`F06` AC 통과 | 공동 | 7 | `1.3` |
