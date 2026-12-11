@@ -1,6 +1,7 @@
 package com.ultimate00s.tripadvisor.member.application;
 
 import com.ultimate00s.tripadvisor.member.domain.Member;
+import com.ultimate00s.tripadvisor.member.domain.Password;
 import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
@@ -12,9 +13,7 @@ import org.springframework.util.StringUtils;
 @ConfigurationProperties(prefix = "app.admin", ignoreUnknownFields = false)
 public record AdminProperties(String email, String password) {
 
-    // 가입 API 와 같은 규칙 (명세 1-3, 4-1 의 VARCHAR(255)).
-    static final int PASSWORD_MIN = 8;
-    static final int PASSWORD_MAX = 64;
+    // 이메일은 가입 API 의 @Size(max = 255) 와 같은 UTF-16 기준이다. 비밀번호는 Password 규칙을 쓴다.
     static final int EMAIL_MAX = 255;
     // shortcut: 가입 API 의 @Email 보다 느슨한 최소 형식 검사다. 운영자 입력이라 오타 방지면 충분하다.
     private static final Pattern EMAIL_PATTERN = Pattern.compile("[^@\\s]+@[^@\\s]+");
@@ -31,8 +30,8 @@ public record AdminProperties(String email, String password) {
             if (email.length() > EMAIL_MAX || !EMAIL_PATTERN.matcher(email).matches()) {
                 throw new IllegalArgumentException("ADMIN_EMAIL must be a valid email of at most 255 characters");
             }
-            if (password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
-                throw new IllegalArgumentException("ADMIN_PASSWORD must be 8 to 64 characters");
+            if (!Password.isValid(password)) {
+                throw new IllegalArgumentException("ADMIN_PASSWORD must be 8 to 64 characters and at most 72 bytes in UTF-8");
             }
         } else {
             email = null;
