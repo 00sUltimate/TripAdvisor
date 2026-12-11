@@ -619,6 +619,8 @@ class TripIntegrationTests {
                     if (method.getName().equals("findItemsByPlanId")) {
                         seen.add(jdbc.queryForObject("show transaction_isolation", String.class));
                         seen.add(jdbc.queryForObject("show transaction_read_only", String.class));
+                        // 세션 SET 이 있었다면 트랜잭션 도중 이 값이 repeatable read 다 (반납 시 복원되므로 사후 확인은 무의미).
+                        seen.add(jdbc.queryForObject("show default_transaction_isolation", String.class));
                     }
                     try {
                         return method.invoke(tripRepository, args);
@@ -631,8 +633,7 @@ class TripIntegrationTests {
 
         service.get(planId, alice.id());
 
-        assertThat(seen).containsExactly("repeatable read", "on");
-        assertThat(jdbc.queryForObject("show default_transaction_isolation", String.class)).isEqualTo("read committed");
+        assertThat(seen).containsExactly("repeatable read", "on", "read committed");
     }
 
     private static PlanInput input(String title, LocalDate day, long... placeIds) {

@@ -22,6 +22,7 @@ class TransactionalIsolationGuardTests {
 
     @Test
     void noTransactionalDeclaresNonDefaultIsolation() throws Exception {
+        // 테스트 클래스도 스캔된다 — 의도다 (테스트에서도 isolation 속성을 쓰지 않는다).
         // 모든 클래스를 후보로 본다 (기본 스캐너는 인터페이스 · 비컴포넌트를 거른다).
         ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false) {
             @Override
