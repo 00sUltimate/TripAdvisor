@@ -45,6 +45,7 @@ public class PlaceQueryService {
         for (AreaCode code : places.findAllAreaCodes()) {
             if (code.sigunguCode() == AreaCode.SIDO) {
                 areas.add(new AreaList.Area(code.areaCode(), code.name(), new ArrayList<>()));
+            // 배치가 시도 행을 항상 함께 적재하므로 시도 없는 고아 시군구는 무시한다.
             } else if (!areas.isEmpty() && areas.getLast().areaCode() == code.areaCode()) {
                 areas.getLast().sigungus().add(new AreaList.Sigungu(code.sigunguCode(), code.name()));
             }

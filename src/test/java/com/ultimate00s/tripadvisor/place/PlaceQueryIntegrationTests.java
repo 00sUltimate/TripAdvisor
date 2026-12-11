@@ -77,6 +77,23 @@ class PlaceQueryIntegrationTests {
     }
 
     @Test
+    void listItemExposesAllFields() throws Exception {
+        place(1, 14, 11, 680, "Museum", 2, 9, true);
+        jdbc.update("update place set addr = 'Seoul 1', thumbnail_url = 'http://t/1.jpg', lat = 37.5, "
+                + "lng = 127.025 where place_id = 1");
+
+        search("").andExpect(jsonPath("$.items[0].placeId").value(1))
+                .andExpect(jsonPath("$.items[0].contentTypeId").value(14))
+                .andExpect(jsonPath("$.items[0].title").value("Museum"))
+                .andExpect(jsonPath("$.items[0].addr").value("Seoul 1"))
+                .andExpect(jsonPath("$.items[0].thumbnailUrl").value("http://t/1.jpg"))
+                .andExpect(jsonPath("$.items[0].lat").value(37.5))
+                .andExpect(jsonPath("$.items[0].lng").value(127.025))
+                .andExpect(jsonPath("$.items[0].avgRating").value(4.5))
+                .andExpect(jsonPath("$.items[0].reviewCount").value(2));
+    }
+
+    @Test
     void keywordMatchesCaseInsensitivelyAndTreatsLikeMetacharactersLiterally() throws Exception {
         place(1, 12, 11, 680, "Seoul Tower", 0, 0, true);
         place(2, 12, 11, 680, "100% juice", 0, 0, true);
@@ -145,10 +162,14 @@ class PlaceQueryIntegrationTests {
             expectError(search(query), 400, "ERR_INVALID_FILTER");
         }
         search("keyword=" + "a".repeat(50)).andExpect(status().isOk());
+        // 길이는 UTF-16 단위가 아니라 code point 기준이다 (😀 = 서로게이트 쌍).
+        search("keyword=" + "%F0%9F%98%80".repeat(50)).andExpect(status().isOk());
+        expectError(search("keyword=" + "%F0%9F%98%80".repeat(51)), 400, "ERR_INVALID_FILTER");
     }
 
     @Test
     void invalidPagingOrNumberFormatReturns400() throws Exception {
+        search("size=50").andExpect(status().isOk()).andExpect(jsonPath("$.size").value(50));
         for (String query : new String[] {"page=-1", "size=0", "size=51", "areaCode=abc", "sigunguCode=x", "page=1.5"}) {
             expectError(search(query), 400, "ERR_INVALID_INPUT");
         }
@@ -156,14 +177,19 @@ class PlaceQueryIntegrationTests {
 
     @Test
     void detailReturnsFieldsAndHiddenOrMissingIs404() throws Exception {
-        place(1, 12, 11, 680, "Detail", 2, 9, true);
+        place(1, 15, 11, 680, "Detail", 2, 9, true);
         place(2, 12, 11, 680, "Hidden", 0, 0, false);
-        jdbc.update("update place set overview = 'about', addr = 'addr' where place_id = 1");
+        jdbc.update("update place set overview = 'about', addr = 'addr', thumbnail_url = 'http://t/d.jpg', "
+                + "lat = 37.5, lng = 127.025 where place_id = 1");
 
         mockMvc.perform(get("/api/v1/places/1")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.placeId").value(1))
                 .andExpect(jsonPath("$.title").value("Detail"))
+                .andExpect(jsonPath("$.contentTypeId").value(15))
                 .andExpect(jsonPath("$.addr").value("addr"))
+                .andExpect(jsonPath("$.thumbnailUrl").value("http://t/d.jpg"))
+                .andExpect(jsonPath("$.lat").value(37.5))
+                .andExpect(jsonPath("$.lng").value(127.025))
                 .andExpect(jsonPath("$.overview").value("about"))
                 .andExpect(jsonPath("$.sigunguCode").value(680))
                 .andExpect(jsonPath("$.avgRating").value(4.5))
@@ -178,6 +204,7 @@ class PlaceQueryIntegrationTests {
     @Test
     void areasAreSortedWithSigungusNested() throws Exception {
         area(50, 0, "제주");
+        area(77, 10, "고아구"); // 시도 행이 없는 시군구는 응답에 나오지 않는다.
         mockMvc.perform(get("/api/v1/areas")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].areaCode").value(11))
@@ -188,7 +215,8 @@ class PlaceQueryIntegrationTests {
                 .andExpect(jsonPath("$.items[0].sigungus[1].sigunguCode").value(680))
                 .andExpect(jsonPath("$.items[1].areaCode").value(26))
                 .andExpect(jsonPath("$.items[1].sigungus").isEmpty())
-                .andExpect(jsonPath("$.items[2].areaCode").value(50));
+                .andExpect(jsonPath("$.items[2].areaCode").value(50))
+                .andExpect(jsonPath("$.items[2].sigungus").isEmpty());
     }
 
     private ResultActions search(String query) throws Exception {
