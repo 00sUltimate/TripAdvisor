@@ -49,7 +49,7 @@ public class DirectDataSourceConfig {
         return new JdbcTransactionManager(dataSource);
     }
 
-    // 직결 포트만 죽어도 /actuator/health 가 DOWN 이면 ALB · ECS 가 정상 태스크를 내리므로 db 는 앱 풀만 본다.
+    // 직결 포트만 죽어도 /healthz 가 DOWN 이면 ALB · ECS 가 정상 태스크를 내리므로 db 는 앱 풀만 본다.
     // 이 이름의 빈이 있으면 Boot 의 DataSource health 자동 구성 (모든 DataSource 합성) 이 물러난다.
     @Bean
     HealthContributor dbHealthContributor(DataSource appDataSource) {

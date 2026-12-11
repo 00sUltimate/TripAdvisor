@@ -48,10 +48,30 @@ mybatis:
     arg-name-based-constructor-auto-mapping: true
 
 management:
+  server:
+    # 지표는 별도 포트로만 낸다. 접근 통제는 보안 그룹이 한다
+    port: ${MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  endpoint:
+    health:
+      group:
+        # 관리 포트를 분리해도 ALB · ECS 헬스체크는 메인 포트에서 받는다. additional-path 는 한 세그먼트만 허용한다
+        alb:
+          include: "*"
+          additional-path: "server:/healthz"
+  metrics:
+    distribution:
+      percentiles-histogram:
+        # p95 를 Prometheus 에서 histogram_quantile 로 계산한다 (명세 258행)
+        http.server.requests: true
+      # p95 > 800ms 판정에 충분한 범위로 bucket 수를 줄인다
+      minimum-expected-value:
+        http.server.requests: 5ms
+      maximum-expected-value:
+        http.server.requests: 10s
   health:
     redis:
       # Redis 는 목록 캐시 (fail-open) 용도라 장애여도 서비스는 정상이다. health 를 DOWN 으로 만들지 않는다

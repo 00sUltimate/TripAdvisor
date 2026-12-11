@@ -53,7 +53,8 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/places/*/reviews", "/api/v1/places", "/api/v1/places/*",
                                 "/api/v1/areas").permitAll()
-                        .requestMatchers("/actuator/health", "/error").permitAll()
+                        // 이 체인은 관리 포트에도 적용되므로 /actuator/health 를 남긴다. prometheus 는 관리 포트에만 있다 (메인 포트에서는 404). 접근 통제는 보안 그룹이 한다
+                        .requestMatchers("/healthz", "/actuator/health", "/actuator/prometheus", "/error").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o
                         .authenticationEntryPoint(entryPoint)
