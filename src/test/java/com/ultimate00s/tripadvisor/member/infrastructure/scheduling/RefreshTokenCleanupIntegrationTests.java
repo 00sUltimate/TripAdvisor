@@ -2,6 +2,11 @@ package com.ultimate00s.tripadvisor.member.infrastructure.scheduling;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -70,6 +75,27 @@ class RefreshTokenCleanupIntegrationTests {
 
         assertThat(jdbc.queryForObject("select count(*) from refresh_token", Integer.class)).isEqualTo(1);
         assertThat(output).contains("Deleted " + rows + " expired refresh tokens");
+    }
+
+    @Test
+    void skipsRowsLockedByAnotherTransactionWithoutWaiting() throws Exception {
+        insert("locked-1", "now() - interval '1 day'", null);
+        insert("locked-2", "now() - interval '1 day'", null);
+        insert("free-1", "now() - interval '1 day'", null);
+        try (Connection other = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+                postgres.getPassword())) {
+            other.setAutoCommit(false);
+            try (Statement st = other.createStatement()) {
+                st.execute("select 1 from refresh_token where token_hash like 'locked-%' for update");
+            }
+            // 잠금을 기다리면 시간 제한에 걸린다.
+            int deleted = CompletableFuture.supplyAsync(scheduler::deleteExpired).get(10, TimeUnit.SECONDS);
+            other.rollback();
+
+            assertThat(deleted).isEqualTo(1);
+        }
+        assertThat(jdbc.queryForList("select token_hash from refresh_token order by token_hash", String.class))
+                .extracting(String::trim).containsExactly("locked-1", "locked-2");
     }
 
     @Test
