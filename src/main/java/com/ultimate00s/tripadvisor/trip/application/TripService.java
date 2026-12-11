@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -45,8 +44,10 @@ public class TripService {
     }
 
     // 일정과 항목을 두 번에 읽으므로 같은 스냅숏을 보도록 REPEATABLE READ 로 읽는다.
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true)
     public PlanDetail get(Long planId, Long memberId) {
+        // isolation 속성은 PgBouncer 에서 세션 설정이 새므로 쓰지 않는다 (D-015).
+        trips.useRepeatableRead();
         return detail(owned(trips.findPlanById(planId).orElse(null), memberId));
     }
 
