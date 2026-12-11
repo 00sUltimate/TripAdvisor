@@ -57,7 +57,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "JWT_SECRET=" + AuthIntegrationTests.SECRET,
         "ADMIN_EMAIL=" + AuthIntegrationTests.ADMIN_EMAIL,
-        "ADMIN_PASSWORD=" + AuthIntegrationTests.ADMIN_PASSWORD})
+        "ADMIN_PASSWORD=" + AuthIntegrationTests.ADMIN_PASSWORD,
+        "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
+        "app.place-sync.cron=-"})
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
 class AuthIntegrationTests {

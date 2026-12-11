@@ -52,7 +52,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** F04 인수 조건 (명세 1-5 · 4-5) 을 실제 PostgreSQL · 보안 필터 체인으로 검증한다. 테스트 값은 실제 비밀이 아니다. */
-@SpringBootTest(properties = "JWT_SECRET=" + ReviewIntegrationTests.SECRET)
+@SpringBootTest(properties = {
+        "JWT_SECRET=" + ReviewIntegrationTests.SECRET,
+        "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
+        "app.place-sync.cron=-"})
 @Testcontainers
 class ReviewIntegrationTests {
 
