@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ultimate00s.tripadvisor.place.infrastructure.persistence.PlaceQueryMapper">
+
+    <!-- keyword 는 서비스가 % _ \ 를 이스케이프해 넘기므로 PostgreSQL 기본 ESCAPE (\) 로 글자 그대로 찾는다 -->
+    <sql id="filterWhere">
+        WHERE is_visible AND area_code = #{filter.areaCode}
+        <if test="filter.sigunguCode != null">AND sigungu_code = #{filter.sigunguCode}</if>
+        <if test="filter.contentTypeId != null">AND content_type_id = #{filter.contentTypeId}</if>
+        <if test="filter.keyword != null">AND title ILIKE '%' || #{filter.keyword} || '%'</if>
+    </sql>
+
+    <select id="existsArea" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM area_code WHERE area_code = #{areaCode} AND sigungu_code = #{sigunguCode})
+    </select>
+
+    <select id="search" resultType="com.ultimate00s.tripadvisor.place.domain.PlaceSummary">
+        SELECT place_id, content_type_id, title, addr, lat, lng, thumbnail_url, review_count, rating_sum
+        FROM place
+        <include refid="filterWhere"/>
+        ORDER BY review_count DESC, place_id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT count(*) FROM place
+        <include refid="filterWhere"/>
+    </select>
+
+    <select id="findVisibleById" resultType="com.ultimate00s.tripadvisor.place.domain.Place">
+        SELECT place_id, content_type_id, title, addr, sigungu_code, lat, lng, thumbnail_url, overview,
+               review_count, rating_sum, synced_at
+        FROM place
+        WHERE place_id = #{placeId} AND is_visible
+    </select>
+
+    <select id="findAllAreaCodes" resultType="com.ultimate00s.tripadvisor.place.domain.AreaCode">
+        SELECT area_code, sigungu_code, name FROM area_code ORDER BY area_code, sigungu_code
+    </select>
+</mapper>

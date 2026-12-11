@@ -51,7 +51,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.POST, "/api/v1/members", "/api/v1/auth/login", "/api/v1/auth/refresh")
                         .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/places/*/reviews").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/places/*/reviews", "/api/v1/places", "/api/v1/places/*",
+                                "/api/v1/areas").permitAll()
                         .requestMatchers("/actuator/health", "/error").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o
