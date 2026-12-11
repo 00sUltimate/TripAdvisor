@@ -766,7 +766,7 @@ flowchart TB
 | PostgreSQL | RDS | EC2 auto-recovery (EBS 유지), 백업 (WAL 아카이브 → S3, 정기 base backup), 복제, 패치. ASG 로 묶지 않음 |
 | Nginx (stream) | — (관리형 대응 없음, DB 앞 TCP 프록시) | EC2 auto-recovery, nginx exporter (`stub_status`) · node_exporter 모니터링, 설정은 Terraform · user data 로 재생성 가능하게 관리. **단일 장애점**: 장애 시 앱의 PostgreSQL · Redis 연결이 전부 끊김 (서비스 쓰기 · 읽기 중단, Redis 플래그 · 캐시는 fail-open). 대책: auto-recovery, `critical` 알림 (알림 전용) 후 운영자 확인, 복구 목표는 `NF2` RTO 안 |
 | PgBouncer | RDS Proxy | pool mode `transaction`, L1 워치독 (systemd timer), 관리 콘솔 접근 통제 |
-| Redis | ElastiCache | 메모리 상한, 재생성 가능한 데이터만 (쓰기 모드 플래그 · 목록 캐시) |
+| Redis | ElastiCache | 메모리 상한, 재생성 가능한 데이터만 (쓰기 모드 플래그 · 목록 캐시). `maxmemory-policy noeviction` — 축출 정책은 플래그도 지워 L2 를 조용히 해제하므로, 메모리가 차면 새 쓰기만 거부한다 (캐시 put 실패는 fail-open, 플래그 SET 실패는 Agent 에 오류로 드러남) |
 | MongoDB | DocumentDB | replica set 구성, EC2 auto-recovery, 일 1회 백업. 드라이버 직접 연결 (Nginx 미경유). AIOps 저장소로 유지 (`5-1` 결정) |
 | Prometheus · Grafana | AMP · AMG | 저장 기간 · 디스크 관리 |
 | AIOps Agent | — | Agent 자체는 최적화 대상에서 제외. 장애 시 Fail-Static + 수동 런북 |
@@ -988,7 +988,7 @@ CREATE TABLE trip_item (
 ```
 
 - **Redis 키** (앱 용도는 두 가지로 한정)
-  - 쓰기 모드 플래그 `app:write-mode` (`NORMAL` | `READ_ONLY_NON_CRITICAL`, TTL 필수). 각 WAS 는 이 플래그를 5초 주기로 캐시하고, Redis 장애 · 키 없음이면 `NORMAL` 로 간주 (fail-open).
+  - 쓰기 모드 플래그 `app:write-mode` (`NORMAL` | `READ_ONLY_NON_CRITICAL`, TTL 필수, 축출되지 않도록 Redis 는 `noeviction`). 각 WAS 는 이 플래그를 5초 주기로 캐시하고, Redis 장애 · 키 없음이면 `NORMAL` 로 간주 (fail-open).
   - 관광지 목록 캐시 `places:list:{질의 해시}` (`[가정]` TTL 5분). Redis 장애 시 DB 직접 조회.
 
 ### 4-3. 핵심 API 명세 (`F01`: 인증)
