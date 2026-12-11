@@ -26,8 +26,9 @@ com.ultimate00s.tripadvisor
 ```
 cp .env.example .env   # JWT_SECRET 을 채운다 (비어 있으면 기동 실패, 생성 방법은 .env.example 주석)
 docker compose up --build
-curl localhost:8080/actuator/health
+curl localhost:8080/healthz
 ```
+지표 (`/actuator/prometheus`) 는 관리 포트 `MANAGEMENT_PORT` (기본 8081) 로만 나간다. 메인 포트에서는 노출되지 않으므로 이 포트는 보안 그룹으로 Prometheus 에만 연다.
 compose 는 PostgreSQL 과 함께 관광지 목록 캐시용 Redis 를 띄운다 (앱의 `REDIS_HOST` 는 compose 가 `redis` 로 준다).
 외부 Redis 를 쓰면 `REDIS_HOST` · `REDIS_PORT` · `REDIS_PASSWORD` (인증이 없으면 비움) 를 `.env` 에 둔다.
 Redis 에 접속할 수 없어도 앱은 캐시 없이 DB 로 조회한다 (fail-open).
