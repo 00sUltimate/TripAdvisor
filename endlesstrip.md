@@ -127,8 +127,8 @@
 - **관련 화면**: `[S02]` 관광지 탐색 (지도 + 목록) 화면
 
 #### 인수 조건 (Acceptance Criteria)
-- **Given**: 사용자가 지역 (`areaCode=6` 부산), 콘텐츠 유형 (`contentTypeId=12` 관광지), 키워드 (`해변`) 를 선택
-- **When**: `GET /api/v1/places?areaCode=6&contentTypeId=12&keyword=해변&page=0&size=20`
+- **Given**: 사용자가 지역 (`areaCode=26` 부산), 콘텐츠 유형 (`contentTypeId=12` 관광지), 키워드 (`해변`) 를 선택
+- **When**: `GET /api/v1/places?areaCode=26&contentTypeId=12&keyword=해변&page=0&size=20`
 - **Then (정상)**:
   - `200 OK` 와 관광지 목록 반환. 각 항목은 `placeId`, `title`, `addr`, `lat`, `lng`, `thumbnailUrl`, `avgRating`, `reviewCount` 포함
   - `lat` / `lng` 는 FE 가 카카오맵 마커로 바로 쓸 수 있는 WGS84 위경도. 좌표가 없는 항목은 `lat` / `lng` 가 `null` 이고, FE 는 목록에만 표시하고 마커를 그리지 않음
@@ -207,7 +207,7 @@
 ### 1-7. 핵심 기능 상세 명세: `[F06]` 관광지 데이터 적재 배치 `[Must]`
 
 - **대상 액터**: 시스템 (스케줄러), 외부 시스템 (TourAPI)
-- **관련 API**: 공개 API 없음 (외부: 한국관광공사 국문관광정보 서비스_GW `areaBasedList2`, `areaBasedSyncList2`, `detailCommon2`, 지역코드 조회)
+- **관련 API**: 공개 API 없음 (외부: 한국관광공사 국문관광정보 서비스_GW `areaBasedList2`, `areaBasedSyncList2`, `detailCommon2`, `ldongCode2` (법정동 코드 조회))
 - **관련 화면**: 없음
 
 #### 인수 조건 (Acceptance Criteria)
@@ -215,15 +215,15 @@
 - **When**: Spring Batch job `placeSyncJob` 실행
 - **Then (정상)**:
   - 최초 적재는 `areaBasedList2` 로 지역 · 콘텐츠 유형별 페이지를 순회해 `place` 테이블에 upsert (`contentid` 기준)
-  - 이후 증분은 `areaBasedSyncList2` 기준으로 이전 실행 이후 `modifiedtime` 이 바뀐 항목만 갱신. `showflag` 가 비공개인 항목은 삭제하지 않고 `is_visible=false` (리뷰 · 일정 FK 보존)
+  - 이후 증분은 `areaBasedSyncList2` 기준으로 `modifiedtime` 이 바뀐 항목만 갱신. `modifiedtime=YYYYMMDD` 는 그 날 하루만 걸러내므로, 마지막으로 완료된 placeStep 의 시작일 (KST) 부터 오늘까지 날짜별로 호출. `showflag` 가 비공개인 항목은 삭제하지 않고 `is_visible=false` (리뷰 · 일정 FK 보존)
   - `overview` 는 별도 step 이 `overview IS NULL` 인 행을 골라 `detailCommon2` 로 채움. 중단되면 다음 실행이 같은 조건으로 이어받음 (JobInstance 재시작에 의존하지 않음)
-  - 지역 · 시군구 코드는 `area_code` 테이블에 적재
+  - 지역 · 시군구 코드는 `ldongCode2` 로 받은 법정동 코드 (시도 `lDongRegnCd`, 시군구 `lDongSignguCd`) 를 `area_code` 테이블에 적재
   - job 실행 이력 · 처리 건수는 Spring Batch 메타 테이블에 남음
 - **Then (예외)**:
-  - 외부 API 오류 응답 (`resultCode != 0000`, HTTP 200 + XML 인증 오류 포함) → 해당 step 실패로 기록, 조용히 건너뛰지 않음
+  - 외부 API 오류 응답 (`resultCode != 0000`, 인증 오류 (HTTP 403 + JSON) 포함) → 해당 step 실패로 기록, 조용히 건너뛰지 않음
   - 일일 호출 한도 (`[가정]` 개발계정 한도, 수치 확인 필요. 운영계정 신청은 WBS `1.4`) 도달 → job 을 실패로 종료하고 다음 실행에서 이어서 처리
   - 서비스키 미설정 → 애플리케이션 기동 실패
-- **확인 필요**: TourAPI 지역코드 체계 (지역 · 시군구 코드) 의 변경 가능성과 지역코드 조회 오퍼레이션 이름. 바뀌면 `area_code` 를 다시 적재하고 `place.area_code` 를 재매핑해야 함
+- **결정 D-008**: 지역 코드는 TourAPI 구 지역코드 (`areaCode2`, deprecated) 대신 법정동 코드 (`ldongCode2`) 를 쓴다. 장소 응답의 `areacode` 는 빈 값이라 쓰지 않고 `lDongRegnCd` · `lDongSignguCd` 를 쓴다
 
 #### 범위 제외 (Won't Have)
 - 실시간 프록시 조회, 사용자 요청에 의한 즉시 동기화
@@ -856,8 +856,8 @@ CREATE TABLE refresh_token (
 );
 
 CREATE TABLE area_code (
-    area_code    INT         NOT NULL,               -- TourAPI 지역 코드
-    sigungu_code INT         NOT NULL DEFAULT 0,     -- 0 = 시도 자체
+    area_code    INT         NOT NULL,               -- 법정동 시도 코드 (lDongRegnCd, 예: 서울 11)
+    sigungu_code INT         NOT NULL DEFAULT 0,     -- 법정동 시군구 코드 (lDongSignguCd, 예: 종로구 110). 0 = 시도 자체
     name         VARCHAR(50) NOT NULL,
     PRIMARY KEY (area_code, sigungu_code)
 );
@@ -918,7 +918,7 @@ CREATE TABLE trip_item (
   - 리뷰 작성 · 수정 · 삭제 시, 같은 트랜잭션에서 `place.review_count` · `rating_sum` 을 갱신합니다. `avgRating = rating_sum / review_count`, 소수 첫째 자리까지 표시합니다.
   - 일정 수정 (`PUT`) 은 해당 `plan_id` 의 `trip_item` 을 모두 지우고 다시 넣습니다. 같은 트랜잭션 안에서 처리합니다.
   - 항목 추가 (`POST .../items`) 는 `trip_plan` 행을 `SELECT ... FOR UPDATE` 로 잠근 뒤 `seq = max + 1` 로 넣습니다.
-- Spring Batch 메타데이터 테이블은 Flyway `V2` 가 관리합니다 (이미 반영). `area_code` · `place.is_visible` 은 다음 마이그레이션에 추가합니다 (구현 반영 필요).
+- Spring Batch 메타데이터 테이블은 Flyway `V2` 가 관리합니다 (이미 반영). `area_code` 테이블은 Flyway `V7` 이 추가합니다 (`place.is_visible` 은 `V4` 에 이미 있음).
 
 ### 4-2. AIOps 저장소 (MongoDB 컬렉션)
 
@@ -1032,8 +1032,8 @@ CREATE TABLE trip_item (
 
 | 파라미터 | 타입 | 필수 | 기본값 | 설명 |
 | :--- | :--- | :---: | :---: | :--- |
-| `areaCode` | Integer | 아니오 | `1` (서울) | TourAPI 지역 코드 (`area_code` 테이블) |
-| `sigunguCode` | Integer | 아니오 | - | 시군구 코드 (`area_code` 테이블) |
+| `areaCode` | Integer | 아니오 | `11` (서울) | 법정동 시도 코드 (`lDongRegnCd`, `area_code` 테이블) |
+| `sigunguCode` | Integer | 아니오 | - | 법정동 시군구 코드 (`lDongSignguCd`, `area_code` 테이블) |
 | `contentTypeId` | Integer | 아니오 | - | 콘텐츠 유형 (12, 14, 15, 25, 28, 32, 38, 39) |
 | `keyword` | String | 아니오 | `""` | 관광지명 부분 일치, 최대 50자 |
 | `page` | Integer | 아니오 | `0` | 0부터 |
@@ -1221,7 +1221,7 @@ CREATE TABLE trip_item (
 | 2 (`D9`) | **상** | `4-0` PgBouncer | pool mode 미정. transaction 모드에서 PgJDBC 서버 prepared statement · Flyway · Batch 메타 작업이 깨질 수 있음. 커넥션 상한 계산 없음 | pool mode `transaction`, PgJDBC `prepareThreshold=0`, Flyway · Spring Batch 메타는 PgBouncer 우회 (3회차부터 Nginx 의 PG 직결 포트). 커넥션 예산표 추가 (`4-0` 반영) |
 | 2 (`D10`) | **상** | `A02` · `A08` 보안 | 웹훅 "서명" 은 Alertmanager 가 지원하지 않음. `/internal/*` 노출 범위, Agent 의 JWT 검증 방법, Agent 배포 형태 미정 | 웹훅은 bearer 토큰 (SSM) + 보안 그룹으로 Monitoring EC2 만 허용. `/internal/*` ALB 비노출. Agent 는 WAS 와 같은 JWT 서명키 (SSM) 로 검증, `role` claim. Agent 는 별도 Spring Boot 배포물 (저장소는 3회차에 별도 저장소로 결정). Agent 장애 시 수동 런북 (`1-8`, `1-9`, `1-10`, `4-7` 반영) |
 | 2 (`D11`) | **중** | `A01` 수집 | 5xx 비율 분모 · ELB 5xx 누락. Fargate 에는 node_exporter 가 없어 WAS CPU 출처 불명. WAS 태스크 탐색 방법 없음. 관찰 구간이 새 태스크 기동 시간을 고려하지 않음 | ALB `RequestCount` · `HTTPCode_ELB_5XX_Count` 추가, 5xx 비율 = (Target 5XX + ELB 5XX) / RequestCount. WAS CPU 는 `AWS/ECS CPUUtilization`, WAS 주 판정 지표는 Micrometer (15초), Cloud Map DNS SD. 관찰 구간 = 2분 안정화 + 5분 (`1-8`, `1-10` 반영) |
-| 2 (`D12`) | **중** | `F06` 배치 | `areaBasedList2` 만으로는 삭제 · 비공개 전환을 알 수 없음. `overview` 재시작이 JobInstance 재시작에 의존. 지역 코드 원본 없음 | 증분은 `areaBasedSyncList2` (`showflag`), 비공개는 `is_visible=false`. `overview` 는 `overview IS NULL` 기준 별도 step. 일일 한도 `[가정]`, 운영계정 신청 WBS 추가. `area_code` 테이블 + `GET /api/v1/areas`. 지역코드 체계 변경 가능성 확인 필요 (`1-7`, `4-1`, `4-4` 반영) |
+| 2 (`D12`) | **중** | `F06` 배치 | `areaBasedList2` 만으로는 삭제 · 비공개 전환을 알 수 없음. `overview` 재시작이 JobInstance 재시작에 의존. 지역 코드 원본 없음 | 증분은 `areaBasedSyncList2` (`showflag`), 비공개는 `is_visible=false`. `overview` 는 `overview IS NULL` 기준 별도 step. 일일 한도 `[가정]`, 운영계정 신청 WBS 추가. `area_code` 테이블 + `GET /api/v1/areas`. 지역 코드는 법정동 코드 (`ldongCode2`) 채택, 결정 D-008 (`1-7`, `4-1`, `4-4` 반영) |
 | 2 (`D13`) | **중** | AC · API · 화면 교차 | 없는 관광지가 `400` 인데 코드는 `ERR_PLACE_NOT_FOUND`. 표준 예외 · 보안 예외에 `code` 없음. 상태 바 · 지표 시계열 · 정책 되돌리기 · 일정에 추가 API 없음. 모드가 정책과 별도 API 양쪽에 있음. 화면 에러 상태 누락 | `ERR_INVALID_PLAN` · `ERR_INVALID_INPUT` 로 통일, 모든 에러에 `code` (401 · 403 · 404 · 405 포함), `ERR_NOT_FOUND` 추가. `status` · `metrics` · `activate` · `plans/{id}/items` · `manual-complete` API 추가, 모드는 `PUT /mode` 한 곳. `aiInput` 원문 저장. 좌표 NULL 처리, ADMIN 부트스트랩, 웹훅 `401`, 화면 에러 상태 보완 (`1-3`~`1-11`, `3`, `4` 반영) |
 | 2 (`D14`) | **중** | `6` WBS · 간트 | 담당자 한 명이 같은 날 두 작업을 맡음, 공휴일 미반영, 상위 작업 기간이 하위와 다름, 간트와 날짜 표 불일치, 임계값 측정이 AIOps 구현보다 늦음, 필수 작업 누락 | 공휴일 제외, 예비 부하측정 · A10 · Security · Micrometer · Alertmanager · Terraform state · 백업 리허설 · TourAPI 운영키 작업 추가, 날짜 표를 간트 계산과 일치 (`6` 반영). 기간 · 담당 배치는 3회차 결정으로 다시 짬 |
 | 2 (`D15`) | **하** | `NF4` · `A03` | 승인이 필요한 결정에도 "실행 시작 60초" 가 적용됨. LLM 을 외부 API 로 쓰면 인프라 지표가 외부로 나감 | `NF4` 60초는 승인 불필요 결정에 한함. LLM 위치는 3회차에 외부 LLM API 로 결정 (`NF4`, `NF7`, `1-9` 반영) |
@@ -1242,6 +1242,7 @@ CREATE TABLE trip_item (
 | LLM 위치 | 외부 LLM API (NAT 경유). 전송 전 비밀값 · 식별 정보 제외 | 2026-12-10 | 팀 | `NF7`, `1-9`, `4-0` |
 | AIOps 저장소 | MongoDB 유지 (PostgreSQL `aiops` 스키마 JSONB 대체안 기각) | 2026-12-10 | 팀 | `4-0`, `4-2` |
 | Nginx 역할 | DB 계층 TCP 프록시 (Nginx `stream`): 앱 → Nginx → PgBouncer → PostgreSQL, 앱 → Nginx → Redis. MongoDB 는 드라이버 직접 연결. EC2 auto-recovery, AIOps 최적화 대상 아님 | 2026-12-10 | 팀 | `NF2`, `1-8`, `4-0` |
+| 지역 코드 체계 (D-008) | TourAPI 구 지역코드 대신 법정동 코드 (`ldongCode2`, 시도 `lDongRegnCd` · 시군구 `lDongSignguCd`) 채택. 테이블 · 컬럼 · 파라미터 이름은 유지하고 값만 바뀜 | 2026-12-11 | 팀 | `1-4`, `1-7`, `4-1`, `4-4` |
 | ECS 2그룹 해석 | 다이어그램 표현일 뿐, 단일 ECS 서비스 `was-api` (2개 AZ 일반 분산) | 2026-12-10 | 팀 | `4-0` |
 | DB 락다운 단계 정의 | L1 · L2 자동, L3 운영자 수동 런북 (TTL 등 수치는 `[가정]` 유지) | 2026-12-10 | 팀 | `1-10` |
 | 프로젝트 기간 · 담당 | 고정 마감 없이 빠르게 진행 (2026-12-10 시작). jiho · juhyun 공동 작업, 역할 구분 없음 | 2026-12-10 | 팀 | `0`, `6` |
@@ -1252,7 +1253,6 @@ CREATE TABLE trip_item (
 | 항목 | 내용 | 정하는 곳 |
 | :--- | :--- | :--- |
 | LLM 모델 · 호출 비용 상한 | 외부 LLM API 중 어떤 모델을 쓸지, 시간당 호출 상한 (`[가정]` 20회) 확정 | WBS `1.3` |
-| TourAPI 지역코드 체계 | 지역 · 시군구 코드 변경 가능성과 지역코드 조회 오퍼레이션 이름 확인 | WBS `3.2` |
 
 ---
 
