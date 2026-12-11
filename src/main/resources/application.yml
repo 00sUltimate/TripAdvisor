@@ -10,6 +10,10 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        # PgBouncer transaction 모드는 서버 측 prepared statement 를 연결 간에 잇지 못하므로 쓰지 않는다 (DB_URL 의 같은 파라미터가 이 값보다 우선한다)
+        prepareThreshold: 0
   batch:
     job:
       # job 은 명시적으로 실행할 때만 돈다 (기동 시 자동 실행 금지)

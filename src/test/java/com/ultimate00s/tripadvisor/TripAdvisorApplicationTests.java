@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.postgresql.jdbc.PgConnection;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -36,5 +37,12 @@ class TripAdvisorApplicationTests {
         // V2 (Spring Batch 메타데이터) 가 실제로 적용됐는지 확인한다.
         assertThat(jdbc.queryForObject("select to_regclass('batch_job_instance')::text", String.class))
                 .isEqualTo("batch_job_instance");
+    }
+
+    @Test
+    void appConnectionsDisableServerSidePreparedStatements() throws Exception {
+        try (var connection = dataSource.getConnection()) {
+            assertThat(connection.unwrap(PgConnection.class).getPrepareThreshold()).isZero();
+        }
     }
 }
