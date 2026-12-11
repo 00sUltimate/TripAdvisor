@@ -138,6 +138,8 @@ class AuthIntegrationTests {
                 "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"   \"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"" + "n".repeat(31) + "\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + "가".repeat(30) + "\",\"nickname\":\"n\"}",
+                "{\"email\":\"a@example.com\",\"password\":\"" + "가".repeat(25) + "\",\"nickname\":\"n\"}",
+                "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"" + "😀".repeat(31) + "\"}",
                 "{not json",
                 // 문자열 필드에 숫자 · 불리언은 문자열로 바꿔 받지 않는다.
                 "{\"email\":1,\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}",
@@ -154,6 +156,19 @@ class AuthIntegrationTests {
         }
         assertThat(jdbc.queryForObject("select count(*) from member where email = 'a@example.com'", Integer.class))
                 .isZero();
+    }
+
+    // 길이는 코드 포인트 기준: 이모지 30자 닉네임 (UTF-16 60단위) 과 한글 24자 비밀번호 (72바이트) 가 통과해야 한다.
+    @Test
+    void lengthIsCountedInCodePointsAndLongPasswordLoginIsRejectedWith401() throws Exception {
+        String email = "cp" + SEQ.incrementAndGet() + "@example.com";
+        String password = "가".repeat(24);
+        mockMvc.perform(json(post("/api/v1/members"),
+                        "{\"email\":\"" + email + "\",\"password\":\"" + password + "\",\"nickname\":\"" + "😀".repeat(30) + "\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(json(post("/api/v1/auth/login"), loginBody(email, password))).andExpect(status().isOk());
+        expectError(mockMvc.perform(json(post("/api/v1/auth/login"), loginBody(email, password + "가"))),
+                401, "ERR_LOGIN_FAILED");
     }
 
     // 형식 위반은 인증 판정보다 먼저라 401 이 아니라 400 이다. 실제 계정의 이메일 · 비밀번호에 붙여도 같다.

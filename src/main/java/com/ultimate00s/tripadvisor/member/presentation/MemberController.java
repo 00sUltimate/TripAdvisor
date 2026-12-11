@@ -45,19 +45,27 @@ public class MemberController {
     /** 이메일은 검증 전에 정규화한다 (앞뒤 공백 · 대문자 허용). */
     public record SignupRequest(
             @NotBlank @Email @Size(max = 255) String email,
-            @NotBlank @Size(min = 8, max = 64) String password,
-            @NotBlank @Size(max = 30) String nickname) {
+            @NotBlank String password,
+            @NotBlank String nickname) {
 
         public SignupRequest {
             email = Member.normalizeEmail(email);
         }
 
-        // 비밀번호는 bcrypt 전에 거른다. NUL 이 든 닉네임은 그대로 두면 DB 저장에서 500 이 된다.
-        @AssertTrue(message = "email, password and nickname must not contain NUL or unpaired surrogates")
-        public boolean isTextWellFormed() {
-            return (email == null || InputText.isWellFormed(email))
-                    && (password == null || InputText.isWellFormed(password))
-                    && (nickname == null || InputText.isWellFormed(nickname));
+        // 길이는 코드 포인트 기준이다 (@Size 는 UTF-16 단위). 비밀번호는 bcrypt 전에 72바이트도 거른다.
+        @AssertTrue(message = "email must not contain NUL or unpaired surrogates")
+        public boolean isEmailWellFormed() {
+            return email == null || InputText.isWellFormed(email);
+        }
+
+        @AssertTrue(message = "password must be 8-64 characters and at most 72 bytes in UTF-8")
+        public boolean isPasswordValid() {
+            return password == null || (InputText.isValidText(password, 8, 64) && InputText.fitsBcrypt(password));
+        }
+
+        @AssertTrue(message = "nickname must be 1-30 characters without NUL or unpaired surrogates")
+        public boolean isNicknameValid() {
+            return nickname == null || InputText.isValidText(nickname, 30);
         }
     }
 
