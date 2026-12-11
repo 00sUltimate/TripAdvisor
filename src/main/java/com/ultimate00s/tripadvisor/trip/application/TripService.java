@@ -17,8 +17,9 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.Assert;
 
 /**
  * 일정과 항목 쓰기를 한 트랜잭션으로 묶는다. 입력 형식은 호출자가 검증해 넘기고, 일정 규칙 (기간 · 일차 · 항목 수 · 관광지) 은 여기서 본다.
@@ -45,8 +46,12 @@ public class TripService {
     }
 
     // 일정과 항목을 두 번에 읽으므로 같은 스냅숏을 보도록 REPEATABLE READ 로 읽는다.
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true)
     public PlanDetail get(Long planId, Long memberId) {
+        // isolation 속성은 PgBouncer 에서 세션 설정이 새므로 쓰지 않는다 (D-015).
+        // 트랜잭션 밖에서는 PostgreSQL 이 WARNING 만 남기고 효과가 없으므로 조용히 넘어가지 않게 한다.
+        Assert.state(TransactionSynchronizationManager.isActualTransactionActive(), "get must run in a transaction");
+        trips.useRepeatableRead();
         return detail(owned(trips.findPlanById(planId).orElse(null), memberId));
     }
 

@@ -11,6 +11,9 @@ import java.util.Optional;
  */
 public interface TripRepository {
 
+    /** 트랜잭션의 첫 문장으로만 호출한다 (SET TRANSACTION). 이후 읽기가 한 스냅숏을 본다. */
+    void useRepeatableRead();
+
     /** 없는 member 면 DataIntegrityViolationException. 생성된 planId 를 돌려준다. */
     Long insertPlan(Long memberId, String title, LocalDate startDate, LocalDate endDate);
 

@@ -608,6 +608,34 @@ class TripIntegrationTests {
         assertThat(snapshot(planId)).isEqualTo(before);
     }
 
+    // isolation 속성은 세션 기본값을 바꿔 PgBouncer 로 샌다 (D-015). 트랜잭션 범위의 SET TRANSACTION 만 쓴다.
+    @Test
+    void getReadsAtRepeatableReadWithoutChangingSessionDefault() {
+        Member alice = member("alice");
+        long planId = context.getBean(TripService.class).create(alice.id(), input("snap", LocalDate.of(2027, 1, 1), place(true))).planId();
+        List<String> seen = new ArrayList<>();
+        TripRepository spy = (TripRepository) Proxy.newProxyInstance(TripRepository.class.getClassLoader(),
+                new Class<?>[] {TripRepository.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("findItemsByPlanId")) {
+                        seen.add(jdbc.queryForObject("show transaction_isolation", String.class));
+                        seen.add(jdbc.queryForObject("show transaction_read_only", String.class));
+                        // 세션 SET 이 있었다면 트랜잭션 도중 이 값이 repeatable read 다 (반납 시 복원되므로 사후 확인은 무의미).
+                        seen.add(jdbc.queryForObject("show default_transaction_isolation", String.class));
+                    }
+                    try {
+                        return method.invoke(tripRepository, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        TripService service = (TripService) context.getAutowireCapableBeanFactory()
+                .initializeBean(new TripService(spy), "isolationSpyTripService");
+
+        service.get(planId, alice.id());
+
+        assertThat(seen).containsExactly("repeatable read", "on", "read committed");
+    }
+
     private static PlanInput input(String title, LocalDate day, long... placeIds) {
         return new PlanInput(title, day, day, List.of(new PlanInput.Day(1,
                 LongStream.of(placeIds).mapToObj(id -> new PlanInput.Item(id, null)).toList())));
