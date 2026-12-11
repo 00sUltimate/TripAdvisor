@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.ultimate00s.tripadvisor.common.writemode.WriteModeFlagTests.MutableClock;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,8 +19,14 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
@@ -35,7 +40,6 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -52,6 +56,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
         "app.place-sync.cron=-"})
 @Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class WriteModeLockdownTests {
 
@@ -84,11 +89,19 @@ class WriteModeLockdownTests {
     @Autowired
     StringRedisTemplate redisTemplate;
 
-    @Autowired
-    WriteModeFlag flag;
-
     // 테스트 메서드마다 인스턴스가 새로 생겨도 플래그 스냅샷의 만료 시각과 같은 시간축을 쓰도록 static 이다.
-    static final MutableClock clock = new MutableClock();
+    static final AtomicLong NANOS = new AtomicLong();
+
+    // 5초를 실제로 기다리지 않도록 시간원을 테스트가 쥔 플래그로 인터셉터의 주입 대상을 바꾼다.
+    @TestConfiguration
+    static class TestClockConfig {
+
+        @Bean
+        @Primary
+        WriteModeFlag testWriteModeFlag(StringRedisTemplate redis) {
+            return new WriteModeFlag(redis, NANOS::get);
+        }
+    }
     MockMvc mockMvc;
     String token;
 
@@ -97,12 +110,10 @@ class WriteModeLockdownTests {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
-        // 플래그 캐시를 시계로 비울 수 있게 테스트 시계를 꽂는다.
-        ReflectionTestUtils.setField(flag, "clock", clock);
         if (redis.isRunning()) {
             redisTemplate.delete(WriteModeFlag.KEY);
         }
-        clock.millis.addAndGet(WriteModeFlag.CACHE_MILLIS);
+        NANOS.addAndGet(WriteModeFlag.CACHE_NANOS);
         long memberId = jdbc.queryForObject(
                 "insert into member (email, password_hash, nickname) values (?, 'x', 'n') returning member_id",
                 Long.class, "wm" + SEQ.incrementAndGet() + "@example.com");
@@ -111,7 +122,7 @@ class WriteModeLockdownTests {
 
     @Test
     @Order(1)
-    void readOnlyRejectsAllSevenWritesBeforeBodyValidation() throws Exception {
+    void readOnlyRejectsAllSevenWritesBeforeBodyValidation(CapturedOutput output) throws Exception {
         setFlag(READ_ONLY);
 
         // 바디 · 대상이 모두 잘못돼도 503 이 먼저다.
@@ -125,28 +136,34 @@ class WriteModeLockdownTests {
                     .andExpect(jsonPath("$.code").value("ERR_SERVICE_READ_ONLY"))
                     .andExpect(jsonPath("$.status").value(503));
         }
+        // 의도된 503 은 ERROR 로그를 남기지 않는다.
+        assertThat(output).doesNotContain("Business exception with server error code");
     }
 
     @Test
     @Order(2)
     void readOnlyKeepsReadsLoginAndRefreshWorking() throws Exception {
-        String email = "wm" + SEQ.incrementAndGet() + "@example.com";
-        mockMvc.perform(json(post("/api/v1/members"),
-                        "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}"))
-                .andExpect(status().isCreated());
         long placeId = SEQ.incrementAndGet();
         jdbc.update("insert into place (place_id, content_type_id, title, area_code, is_visible, source_modified_at) "
                 + "values (?, 12, 'place', 1, true, now())", placeId);
         setFlag(READ_ONLY);
 
+        String email = "wm" + SEQ.incrementAndGet() + "@example.com";
+        mockMvc.perform(json(post("/api/v1/members"),
+                        "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"n\"}"))
+                .andExpect(status().isCreated());
         mockMvc.perform(get("/api/v1/places/" + placeId + "/reviews")).andExpect(status().isOk());
         mockMvc.perform(auth(get("/api/v1/plans"))).andExpect(status().isOk());
         String login = mockMvc.perform(json(post("/api/v1/auth/login"),
                         "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        mockMvc.perform(json(post("/api/v1/auth/refresh"),
+        String refreshed = mockMvc.perform(json(post("/api/v1/auth/refresh"),
                         "{\"refreshToken\":\"" + JsonPath.read(login, "$.refreshToken") + "\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mockMvc.perform(json(post("/api/v1/auth/logout"),
+                        "{\"refreshToken\":\"" + JsonPath.read(refreshed, "$.refreshToken") + "\"}")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + JsonPath.read(refreshed, "$.accessToken")))
+                .andExpect(status().isNoContent());
     }
 
     @Test
@@ -166,7 +183,7 @@ class WriteModeLockdownTests {
         expectPlanRejected();
         redisTemplate.opsForValue().set(WriteModeFlag.KEY, "NORMAL");
         expectPlanRejected(); // 아직 캐시
-        clock.millis.addAndGet(WriteModeFlag.CACHE_MILLIS);
+        NANOS.addAndGet(WriteModeFlag.CACHE_NANOS);
         expectPlanCreated();
     }
 
@@ -178,13 +195,13 @@ class WriteModeLockdownTests {
         expectPlanRejected();
 
         redis.stop();
-        clock.millis.addAndGet(WriteModeFlag.CACHE_MILLIS);
+        NANOS.addAndGet(WriteModeFlag.CACHE_NANOS);
         expectPlanCreated();
     }
 
     private void setFlag(String value) {
         redisTemplate.opsForValue().set(WriteModeFlag.KEY, value);
-        clock.millis.addAndGet(WriteModeFlag.CACHE_MILLIS);
+        NANOS.addAndGet(WriteModeFlag.CACHE_NANOS);
     }
 
     private void expectPlanRejected() throws Exception {
