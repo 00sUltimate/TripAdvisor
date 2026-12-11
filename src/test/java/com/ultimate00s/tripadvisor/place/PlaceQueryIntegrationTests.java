@@ -26,7 +26,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "JWT_SECRET=test-only-jwt-secret-0123456789abcdef",
         "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
-        "app.place-sync.cron=-"})
+        "app.place-sync.cron=-",
+        // 조회 규칙만 본다. 캐시 (PlaceListCacheIntegrationTests) 가 끼지 않게 닿지 않는 Redis 를 가리킨다 (fail-open)
+        "spring.data.redis.port=1"})
 @Testcontainers
 class PlaceQueryIntegrationTests {
 

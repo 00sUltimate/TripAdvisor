@@ -28,9 +28,12 @@ cp .env.example .env   # JWT_SECRET 을 채운다 (비어 있으면 기동 실�
 docker compose up --build
 curl localhost:8080/actuator/health
 ```
+compose 는 PostgreSQL 과 함께 관광지 목록 캐시용 Redis 를 띄운다 (앱의 `REDIS_HOST` 는 compose 가 `redis` 로 준다).
+외부 Redis 를 쓰면 `REDIS_HOST` · `REDIS_PORT` · `REDIS_PASSWORD` (인증이 없으면 비움) 를 `.env` 에 둔다.
+Redis 에 접속할 수 없어도 앱은 캐시 없이 DB 로 조회한다 (fail-open).
 
 ## 테스트
-Docker 가 필요하다 (Testcontainers 가 PostgreSQL 을 띄운다). JDK 27 환경에서:
+Docker 가 필요하다 (Testcontainers 가 PostgreSQL 과 Redis 를 띄운다). JDK 27 환경에서:
 ```
 ./mvnw -B verify
 ```
