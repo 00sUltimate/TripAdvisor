@@ -1,6 +1,11 @@
 package com.ultimate00s.tripadvisor.place;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -18,8 +23,10 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -56,6 +63,9 @@ class PlaceListCacheIntegrationTests {
     @Autowired
     StringRedisTemplate redisTemplate;
 
+    @MockitoSpyBean
+    PlatformTransactionManager transactionManager;
+
     MockMvc mockMvc;
 
     @BeforeEach
@@ -87,6 +97,16 @@ class PlaceListCacheIntegrationTests {
         // keyword 앞뒤 공백만 다른 질의는 같은 키다.
         assertThat(list("keyword=%20%20seoul%20")).isEqualTo(first);
         assertThat(cacheKeys()).hasSize(1);
+    }
+
+    @Test
+    void cacheHitDoesNotStartTransaction() throws Exception {
+        list("");
+        verify(transactionManager, atLeastOnce()).getTransaction(any());
+        clearInvocations(transactionManager);
+
+        list("");
+        verify(transactionManager, never()).getTransaction(any());
     }
 
     @Test

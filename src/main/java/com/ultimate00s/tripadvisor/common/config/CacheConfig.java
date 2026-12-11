@@ -1,8 +1,10 @@
 package com.ultimate00s.tripadvisor.common.config;
 
+import io.lettuce.core.ClientOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.data.redis.autoconfigure.LettuceClientOptionsBuilderCustomizer;
 import org.springframework.cache.Cache;
 import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.annotation.EnableCaching;
@@ -19,8 +21,9 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
  * Redis 오류는 로그만 남기고 원본 조회로 계속한다 (fail-open).
  */
 @Configuration
-// 캐시 적중 시 읽기 전용 트랜잭션 (DB 커넥션) 을 열지 않도록 캐시 advice 를 트랜잭션보다 바깥에 둔다.
-@EnableCaching(order = Ordered.HIGHEST_PRECEDENCE)
+// 캐시 적중 시 읽기 전용 트랜잭션 (DB 커넥션) 을 열지 않도록 트랜잭션 advice (기본 LOWEST) 바로 바깥에 둔다.
+// 더 바깥 (HIGHEST) 이면 메서드 보안 등 다른 advice 를 건너뛰고 캐시가 응답할 수 있다.
+@EnableCaching(order = Ordered.LOWEST_PRECEDENCE - 1)
 public class CacheConfig implements CachingConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(CacheConfig.class);
@@ -35,6 +38,12 @@ public class CacheConfig implements CachingConfigurer {
                 .disableCreateOnMissingCache();
         customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
         return builder.build();
+    }
+
+    // 끊긴 연결에 보낸 명령을 재연결까지 큐에 쌓아 두면 Redis 장애 동안 요청마다 timeout 만큼 지연된다. 즉시 실패시킨다.
+    @Bean
+    LettuceClientOptionsBuilderCustomizer rejectCommandsWhileDisconnected() {
+        return options -> options.disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS);
     }
 
     @Override

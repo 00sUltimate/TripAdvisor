@@ -14,9 +14,10 @@ services:
       retries: 10
 
   # 목록 캐시 전용. 재생성 가능한 데이터만 두므로 영속화 (볼륨 · AOF · RDB) 를 하지 않는다.
+  # 질의 조합마다 키가 생겨 키 공간이 사실상 무제한이라, 상한이 없으면 호스트 메모리가 고갈된다. 넘치면 오래된 키부터 버린다.
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -26,6 +27,9 @@ services:
   app:
     build: .
     env_file: .env
+    environment:
+      # 기존 .env 에 키가 없어도 캐시가 조용히 꺼지지 (localhost 로 접속 실패) 않게 compose 안의 주소를 직접 준다.
+      REDIS_HOST: redis
     ports:
       - "${APP_PORT:-8080}:8080"
     depends_on:

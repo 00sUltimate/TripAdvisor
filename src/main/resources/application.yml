@@ -24,9 +24,12 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-      # 목록 캐시는 fail-open 이라 Redis 장애 시 요청마다 이만큼 지연된 뒤 DB 로 조회한다. 짧게 둔다
-      timeout: 500ms
-      connect-timeout: 500ms
+      # 운영 Redis 인증용. 비어 있으면 AUTH 를 보내지 않는다
+      password: ${REDIS_PASSWORD:}
+      # 목록 캐시는 fail-open 이라 Redis 가 응답하지 않으면 요청마다 이만큼 지연된 뒤 DB 로 조회한다.
+      # 같은 VPC (Nginx stream 한 홉) 라 100ms 면 충분하고, 조회 p95 500ms (명세 NF3) 안에 들어야 한다
+      timeout: 100ms
+      connect-timeout: 100ms
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
