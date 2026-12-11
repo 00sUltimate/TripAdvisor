@@ -1,6 +1,7 @@
 package com.ultimate00s.tripadvisor.trip.presentation;
 
 import com.ultimate00s.tripadvisor.common.validation.InputText;
+import com.ultimate00s.tripadvisor.common.writemode.NonCriticalWrite;
 import com.ultimate00s.tripadvisor.trip.application.AddedItem;
 import com.ultimate00s.tripadvisor.trip.application.PlanDetail;
 import com.ultimate00s.tripadvisor.trip.application.PlanInput;
@@ -44,6 +45,7 @@ public class TripController {
         return new PlanList(tripService.list(memberId(jwt)));
     }
 
+    @NonCriticalWrite
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public PlanDetail create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody PlanRequest request) {
@@ -55,18 +57,21 @@ public class TripController {
         return tripService.get(planId, memberId(jwt));
     }
 
+    @NonCriticalWrite
     @PutMapping("/{planId}")
     public PlanDetail update(
             @PathVariable Long planId, @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody PlanRequest request) {
         return tripService.update(planId, memberId(jwt), request.toInput());
     }
 
+    @NonCriticalWrite
     @DeleteMapping("/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long planId, @AuthenticationPrincipal Jwt jwt) {
         tripService.delete(planId, memberId(jwt));
     }
 
+    @NonCriticalWrite
     @PostMapping("/{planId}/items")
     @ResponseStatus(HttpStatus.CREATED)
     public AddedItem addItem(

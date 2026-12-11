@@ -3,6 +3,7 @@ package com.ultimate00s.tripadvisor.review.presentation;
 import com.ultimate00s.tripadvisor.common.error.BusinessException;
 import com.ultimate00s.tripadvisor.common.error.ErrorCode;
 import com.ultimate00s.tripadvisor.common.validation.InputText;
+import com.ultimate00s.tripadvisor.common.writemode.NonCriticalWrite;
 import com.ultimate00s.tripadvisor.review.application.ReviewPage;
 import com.ultimate00s.tripadvisor.review.application.ReviewService;
 import com.ultimate00s.tripadvisor.review.domain.Review;
@@ -45,6 +46,7 @@ public class ReviewController {
         return reviewService.list(placeId, page, size);
     }
 
+    @NonCriticalWrite
     @PostMapping("/places/{placeId}/reviews")
     @ResponseStatus(HttpStatus.CREATED)
     public Review create(
@@ -52,6 +54,7 @@ public class ReviewController {
         return reviewService.create(placeId, Long.valueOf(jwt.getSubject()), request.rating(), request.content());
     }
 
+    @NonCriticalWrite
     @PatchMapping("/reviews/{reviewId}")
     public Review update(
             @PathVariable Long reviewId, @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody UpdateReviewRequest request) {
@@ -61,6 +64,7 @@ public class ReviewController {
         return reviewService.update(reviewId, Long.valueOf(jwt.getSubject()), request.rating(), request.content());
     }
 
+    @NonCriticalWrite
     @DeleteMapping("/reviews/{reviewId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long reviewId, @AuthenticationPrincipal Jwt jwt) {

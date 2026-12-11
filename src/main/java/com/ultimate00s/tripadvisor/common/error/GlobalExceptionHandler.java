@@ -22,8 +22,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ProblemDetail handleBusiness(BusinessException e) {
         ErrorCode code = e.errorCode();
-        // 5xx 는 내부 detail 을 응답에 싣지 않고 로그로만 남긴다.
-        boolean serverError = code.status().is5xxServerError();
+        // 5xx 는 내부 detail 을 응답에 싣지 않고 로그로만 남긴다. 의도된 503 은 요청마다 ERROR 로 남기지 않는다.
+        boolean serverError = code.status().is5xxServerError() && code != ErrorCode.ERR_SERVICE_READ_ONLY;
         if (serverError) {
             log.error("Business exception with server error code {}", code, e);
         }
