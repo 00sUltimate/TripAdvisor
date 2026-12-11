@@ -21,7 +21,6 @@ import org.springframework.batch.core.step.StepExecution;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -30,7 +29,6 @@ import org.springframework.stereotype.Component;
  * FAILED 인스턴스는 재시작하지 않는다 — 다음 실행이 마지막 완료 placeStep 기준으로 범위를 다시 잡는다.
  */
 @Component
-@EnableScheduling
 @EnableConfigurationProperties(PlaceSyncProperties.class)
 public class PlaceSyncScheduler {
 
