@@ -39,7 +39,7 @@
 | :---: | :--- | :--- |
 | `SC1` 일정 만들기 | `P1` 이 지역·콘텐츠 유형으로 관광지 탐색 → 지도에서 위치 확인 → 리뷰 확인 → `[일정에 추가]` 로 내 일정과 일차를 골라 추가 → 내 일정에서 확인 | `F02` `F03` `F04` `F05` |
 | `SC2` 트래픽 급증 | 연휴 전날 저녁 요청 급증 → WAS 응답 지연 p95 · 대상당 요청 수가 임계값 초과, PgBouncer 대기 없음 → AI 가 "WAS 부족" 으로 판단 → ECS 태스크 2→4 스케일 아웃 → 2분 안정화 + 5분 관찰 후 정상화 확인 (`SUCCEEDED`) | `A01` ~ `A05` `A07` |
-| `SC3` DB 병목 | 응답 지연이 늘지만 WAS CPU 는 여유, PgBouncer 대기 클라이언트 증가 → 기본 정책도 스케일 아웃을 고르지 않음 (PgBouncer 대기 > 0) → AI 가 "DB 병목, WAS 증설 무효" 로 판단 → DB 락다운 L1 (커넥션 제한) → 관찰 구간에서 PG 락 대기 · PG CPU · ALB p95 가 개선되지 않으면 L1 결정은 `ESCALATED`, 가드레일 통과 시 L2 (비핵심 쓰기 차단) 로 자동 상향 → 지표 회복 10분 유지 후 해제. (앞서 WAS 증설이 먼저 실행됐다면 그 결정은 롤백하지 않고 `ESCALATED` 로 닫히고 DB 원인으로 재진단됨) | `A01` ~ `A04` `A06` `A07` |
+| `SC3` DB 병목 | 응답 지연이 늘지만 WAS CPU 는 여유, PgBouncer 대기 클라이언트 증가 → 기본 정책도 스케일 아웃을 고르지 않음 (PgBouncer 대기 > 0) → AI 가 "DB 병목, WAS 증설 무효" 로 판단 → DB 락다운 L1 (커넥션 제한) → 관찰 구간에서 PG 락 대기 · PG CPU · WAS p95 가 개선되지 않으면 L1 결정은 `ESCALATED`, 가드레일 통과 시 L2 (비핵심 쓰기 차단) 로 자동 상향 → 지표 회복 10분 유지 후 해제. (앞서 WAS 증설이 먼저 실행됐다면 그 결정은 롤백하지 않고 `ESCALATED` 로 닫히고 DB 원인으로 재진단됨) | `A01` ~ `A04` `A06` `A07` |
 | `SC3` 이어서: L3 권고 | L2 로도 락 대기가 줄지 않으면 Agent 는 L3 (DB 일시정지) 를 **실행하지 않고** 결정 `MANUAL_ACTION_REQUIRED` 로 운영자에게 알림 → `P2` 가 `S07` 에서 런북을 열어 Bastion 에서 PgBouncer `PAUSE` / `RESUME` 을 수동 실행 → `S07` 에서 `[조치 완료 표시]` (`MANUAL_DONE`) | `A06` `A08` |
 
 ---
@@ -238,7 +238,7 @@
 1. **수집** (`A01`): Prometheus 가 15초 주기로 수집합니다.
    - 대상: node_exporter (EC2), postgres_exporter, pgbouncer_exporter, redis_exporter, mongodb_exporter, nginx exporter (Nginx `stub_status`), WAS Micrometer `/actuator/prometheus` (`micrometer-registry-prometheus`).
    - WAS 는 ECS Fargate 태스크라 node_exporter 를 둘 수 없습니다. Prometheus 는 WAS 태스크를 Cloud Map DNS 서비스 탐색 (`[가정]`, ECS 서비스 검색 등록) 으로 찾아 각 태스크의 Micrometer 엔드포인트를 수집합니다. **WAS 판정의 주 지표는 Micrometer (15초)** 입니다.
-   - CloudWatch 지표는 cloudwatch_exporter 로 1분 주기로 가져옵니다: ALB 타깃 그룹별 `RequestCount`, `RequestCountPerTarget`, `TargetResponseTime`, `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count`, `HealthyHostCount`, 그리고 WAS CPU 출처인 `AWS/ECS` `CPUUtilization` (서비스 단위).
+   - CloudWatch 지표는 수집하지 않습니다 (cloudwatch_exporter 제외, `D-024`). 요청 수 · 지연 · 5xx · CPU 는 WAS Micrometer 가 내는 `http_server_requests_seconds_count` · `_sum` · `_bucket` (percentiles-histogram, 버킷 5ms~10s), `process_cpu_usage` 로 대체하고, 태스크 합산 · 태스크당 값은 PromQL 로 계산합니다. 대신 ALB 가 자체 응답한 503 · 504 와 ALB 단의 지연은 지표에 잡히지 않습니다.
 2. **후보 감지 (Prometheus)**: Prometheus 알림 규칙에는 정책과 무관한 **고정 "후보 감지" 규칙** 만 둡니다. 후보 규칙 값은 정책이 허용하는 임계값 하한보다 낮게 두어 (`[가정]`) 정책 임계값을 넘는 상황을 놓치지 않게 합니다. 후보 알림은 Alertmanager 웹훅으로 Agent 에 전달됩니다.
 3. **판정 · 점수화 (Agent)**: 임계값 · 가중치 · 지속 시간의 원본은 **Agent 정책 하나** 입니다 (`aiops_policies`, `S08` 에서 편집). Agent 는 후보 알림을 받으면 정책 값으로 PromQL 을 평가해 대상별 점수를 계산합니다.
    - 확대 방향: `score = Σ wᵢ · max(0, (xᵢ − tᵢ) / tᵢ)`
@@ -250,14 +250,14 @@
    - 쿨다운 중 (스케일 아웃 후 5분, 스케일 인 후 15분, 락다운 단계 변경 후 3분) → 이벤트 `SUPPRESSED`
    - 활성 결정이 있음 (전역 뮤텍스, `1-9`) → 이벤트 `SUPPRESSED`
    - 감지 대상이 알림 전용 (Redis · Nginx) → 운영자 알림만, AI 트리거 없음
-5. **트리거**: 억제되지 않은 이벤트만 AI 판단 (`A03`) 을 요청합니다. 요청에는 해당 대상의 최근 15분 지표, ALB 타깃 그룹 지표, 최근 실행 이력, 아래 매핑표의 허용 조치 목록을 묶어 보냅니다. 시간당 AI 호출 상한을 넘으면 AI 없이 결정적 기본 정책 (`1-9`) 으로 결정합니다.
+5. **트리거**: 억제되지 않은 이벤트만 AI 판단 (`A03`) 을 요청합니다. 요청에는 해당 대상의 최근 15분 지표, WAS 태스크별 Micrometer 지표, 최근 실행 이력, 아래 매핑표의 허용 조치 목록을 묶어 보냅니다. 시간당 AI 호출 상한을 넘으면 AI 없이 결정적 기본 정책 (`1-9`) 으로 결정합니다.
 
 | 대상 | 지표 (출처) | 임계값 `[가정]` (정책 v1 기본값) | 지속 | 등급 | 점수 반영 |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| ECS WAS | 서비스 평균 CPU (`AWS/ECS` `CPUUtilization`, cloudwatch_exporter) | > 70% | 3분 | warning | 확대 |
-| ECS WAS | 응답 지연 p95 (Micrometer `http.server.requests`, ALB `TargetResponseTime` p95 로 교차 확인) | > 800ms | 3분 | warning | 확대 |
-| ECS WAS | ALB `RequestCountPerTarget` | > 태스크당 처리량의 80% (초안: WBS `5.3` 예비 부하측정, 확정: `6.2`) | 3분 | warning | 확대 |
-| ECS WAS | 5xx 비율 = (`HTTPCode_Target_5XX_Count` + `HTTPCode_ELB_5XX_Count`) / `RequestCount` | > 2% | 2분 | critical | 확대 |
+| ECS WAS | 태스크 평균 CPU (`process_cpu_usage` 의 태스크 평균, Micrometer) | > 70% | 3분 | warning | 확대 |
+| ECS WAS | 응답 지연 p95 (Micrometer `http_server_requests_seconds_bucket` 의 `histogram_quantile`, 태스크 합산) | > 800ms | 3분 | warning | 확대 |
+| ECS WAS | 태스크당 요청률 (`sum(rate(http_server_requests_seconds_count))` / 태스크 수, Micrometer) | > 태스크당 처리량의 80% (초안: WBS `5.3` 예비 부하측정, 확정: `6.2`) | 3분 | warning | 확대 |
+| ECS WAS | 5xx 비율 = 5xx 응답 요청률 / 전체 요청률 (`http_server_requests_seconds_count` 의 `status` 라벨, Micrometer. ALB 자체 503 · 504 는 포함하지 않음) | > 2% | 2분 | critical | 확대 |
 | ECS WAS (축소, `A10`) | CPU < 25% 그리고 대상당 요청 < 처리량의 30% | CPU 25% · 처리량 30% | 15분 | info | 축소 `(t−x)/t` |
 | PostgreSQL | 활성 커넥션 / `max_connections` (postgres_exporter) | > 80% | 2분 | warning | 확대 |
 | PostgreSQL | CPU (node_exporter) | > 75% | 5분 | warning | 확대 |
@@ -303,7 +303,7 @@
   - 시간당 AI 호출이 상한에 도달하면 AI 를 호출하지 않고 결정적 기본 정책 (`1-9`) 으로 결정 (`decidedBy: DEFAULT_POLICY`)
   - Redis 메모리 규칙이 발화하면 운영자 알림만 가고 이벤트 · AI 호출은 없음
 - **Then (예외)**:
-  - Prometheus 또는 cloudwatch_exporter 지표 수집 실패 (5분 이상 공백) → 해당 대상 판단 보류 (`STALE`), 실행하지 않고 운영자 알림
+  - Prometheus 지표 수집 실패 (5분 이상 공백) → 해당 대상 판단 보류 (`STALE`), 실행하지 않고 운영자 알림
   - Alertmanager webhook 의 bearer 토큰 불일치 → `401` (`ERR_UNAUTHORIZED`). 토큰은 SSM 에 두고, 보안 그룹으로 Monitoring EC2 에서 온 요청만 Agent 웹훅 포트에 허용
 
 #### 범위 제외 (Won't Have)
@@ -402,9 +402,9 @@
 | 조치 | 성공 판정 지표 | 무효 (개선 없음) | 악화 |
 | :--- | :--- | :--- | :--- |
 | `SCALE_OUT` | 트리거 지표 (응답 p95 · 대상당 요청 · CPU) 가 임계값 아래 또는 20% 이상 개선 | 롤백하지 않음 → `ESCALATED`, 같은 대상 새 이벤트로 즉시 재진단 (DB 원인 가능, 재진단에서는 `SCALE_OUT` 제외) | 롤백하지 않음 → `ESCALATED` 재진단 |
-| `SCALE_IN` (`A10`) | ALB p95 · 5xx 비율이 임계값 아래 유지 | — | 즉시 `before` 로 원복 → `ROLLED_BACK` |
-| `DB_LOCKDOWN` L1 | PG 락 대기 · PG CPU · ALB p95 개선 (**PgBouncer 대기로 판정하지 않음** — L1 이 대기를 늘리는 것이 정상) | `ESCALATED`, L2 후보 제시. `AUTO` 이고 가드레일 통과 시 L2 자동 상향 | 즉시 원복 → `ROLLED_BACK` |
-| `DB_LOCKDOWN` L2 | PG 락 대기 · PG CPU · ALB p95 개선 | `ESCALATED`, L3 수동 런북 권고 (`MANUAL_ACTION_REQUIRED`) | 즉시 해제 → `ROLLED_BACK` |
+| `SCALE_IN` (`A10`) | WAS p95 · 5xx 비율이 임계값 아래 유지 | — | 즉시 `before` 로 원복 → `ROLLED_BACK` |
+| `DB_LOCKDOWN` L1 | PG 락 대기 · PG CPU · WAS p95 개선 (**PgBouncer 대기로 판정하지 않음** — L1 이 대기를 늘리는 것이 정상) | `ESCALATED`, L2 후보 제시. `AUTO` 이고 가드레일 통과 시 L2 자동 상향 | 즉시 원복 → `ROLLED_BACK` |
+| `DB_LOCKDOWN` L2 | PG 락 대기 · PG CPU · WAS p95 개선 | `ESCALATED`, L3 수동 런북 권고 (`MANUAL_ACTION_REQUIRED`) | 즉시 해제 → `ROLLED_BACK` |
 | `DB_LOCKDOWN_RELEASE` | 해제 후 관찰 구간에 재악화 없음 | — | 다음 이벤트에서 재판단 |
 
 - 롤백은 새 결정 (`kind: ROLLBACK`, `rollbackOf`) 으로 기록하고 범위 검사만 적용합니다. 롤백 실패 (AWS API 실패 · CAS 불일치) → 원 결정 `ROLLBACK_FAILED` + 운영자 알림.
@@ -413,7 +413,7 @@
 - **Given**: 가드레일을 통과한 결정
 - **When**: 실행기가 조치를 적용
 - **Then (정상)**:
-  - 스케일: ECS 서비스 `desiredCount` 가 결정 값으로 바뀌고 새 태스크가 ALB `HealthyHostCount` 에 반영
+  - 스케일: ECS 서비스 `desiredCount` 가 결정 값으로 바뀌고 새 태스크가 ALB 대상 그룹에서 healthy (`DescribeTargetHealth`, Agent 의 AWS API)
   - 락다운: 단계별 조치가 적용되고, L2 중 리뷰 작성은 `503` + `Retry-After: 60`
   - 관찰 구간 후 위 표의 조치별 지표로 판정 (`SUCCEEDED` / `ESCALATED` / `ROLLED_BACK`)
   - 모든 단계는 `aiops_decisions` 에 시각과 함께 기록
@@ -723,7 +723,6 @@ flowchart TB
     end
   end
   LLM["외부 LLM API"]
-  CW["CloudWatch (ALB · ECS 지표)"]
   AWSAPI["AWS API (ECS · SSM)"]
 
   User --> IGW --> ALB
@@ -741,7 +740,6 @@ flowchart TB
   MON -->|"scrape"| PG
   MON -->|"scrape"| RD
   MON -->|"scrape"| MG
-  CW -->|"cloudwatch_exporter"| MON
   MON -->|"Alertmanager webhook (bearer)"| AI
   AI -->|"PromQL 조회"| MON
   AI -->|"NAT 경유"| LLM
@@ -772,7 +770,7 @@ flowchart TB
 | AIOps Agent | — | Agent 자체는 최적화 대상에서 제외. 장애 시 Fail-Static + 수동 런북 |
 
 - **NAT 장애 영향**: Private subnet 의 아웃바운드가 모두 멈춥니다.
-  - Agent 의 AWS API 호출 (ECS · SSM) · CloudWatch, cloudwatch_exporter 의 CloudWatch 조회 (→ ALB · ECS 지표 `STALE`)
+  - Agent 의 AWS API 호출 (ECS · SSM)
   - ECS 새 태스크의 ECR 이미지 pull · 로그 전송 (→ 스케일 아웃 · 재배포 실패)
   - Agent 의 LLM 호출 (→ 기본 정책), 배치의 TourAPI 호출 (→ `F06` 실패)
   - 대책: S3 Gateway 엔드포인트 (무료) 로 S3 경로 (WAL 아카이브 · 백업 · ECR 레이어 저장소) 를 NAT 에서 분리, NAT 인스턴스 EC2 자동 복구. ECR · ECS · CloudWatch 인터페이스 엔드포인트는 시간당 비용이 있어 비용 리포트 (WBS `6.3`) 에서 NAT 단일 장애 위험과 비교해 결정합니다.
@@ -805,7 +803,7 @@ sequenceDiagram
   participant X as 실행기 (AWS API · PgBouncer · Redis)
   participant O as 운영자
   P->>A: 후보 알림 webhook (bearer 토큰)
-  A->>P: 정책 임계값으로 PromQL 평가 (최근 15분, ALB 타깃 그룹 포함)
+  A->>P: 정책 임계값으로 PromQL 평가 (최근 15분, WAS 태스크별 지표 포함)
   A->>A: 점수화 · 중복 제거 · 쿨다운 · 전역 뮤텍스 · 호출 상한 확인
   A->>L: 컨텍스트 + 허용 조치 목록 (30초 타임아웃)
   L-->>A: 구조화 JSON (진단 · 조치 · 파라미터)
@@ -1248,6 +1246,7 @@ CREATE TABLE trip_item (
 | 프로젝트 기간 · 담당 | 고정 마감 없이 빠르게 진행 (2026-12-10 시작). jiho · juhyun 공동 작업, 역할 구분 없음 | 2026-12-10 | 팀 | `0`, `6` |
 | Agent 저장소 구성 | GitHub 조직 `00sUltimate` 아래 별도 저장소. 코드 공유 없이 `4-3` (JWT) · `4-8` (에러) 를 공통 계약으로 따름 | 2026-12-10 | 팀 | `1-9`, `4-3`, `4-8`, WBS `2.4` |
 | 데이터 계층 저장소 (D-022) | PostgreSQL · PgBouncer · Redis · MongoDB · Nginx `stream` 은 이 저장소가 아니라 `00sUltimate/DockerSource` 에서 컨테이너 이미지 (Dockerfile + 설정) 로 관리. 비밀값은 실행 시 주입. EC2 생성 Terraform 은 별도 관리 | 2026-12-11 | 팀 | `4-0`, WBS `2.2` |
+| cloudwatch_exporter 제외 (D-024) | CloudWatch 지표 수집 (cloudwatch_exporter) 을 쓰지 않음. 이상 감지 지표는 WAS Micrometer (Cloud Map DNS SD) 로 일원화. ALB 자체 503 · 504 는 감지 지표에 포함되지 않음 | 2026-12-11 | 팀 | `1-8`, `4-0`, WBS `5.1` |
 
 #### 남은 미결 · 확인 필요
 
@@ -1287,7 +1286,7 @@ CREATE TABLE trip_item (
 | `4.1` | `S01`~`S05` 서비스 화면 | 실 API 연동, 카카오맵 마커 (좌표 없으면 목록만) · 일차별 경로, 일정에 추가 모달 | 공동 | 4 | `3.4`, `1.2` |
 | `4.2` | `S06` · `S07` AIOps 콘솔 (Mock 선연동) | 상태 바 · 승인 · 롤백 · 수동 조치 완료 표시 동작 | 공동 | 2 | `4.1` |
 | `5.0` | **관측 · AIOps** | `A01`~`A08` AC 통과 | 공동 | 11 | `2.4`, `3.1` |
-| `5.1` | `A01` 수집 · 대시보드 | 모든 exporter (nginx 포함) · cloudwatch_exporter (ALB · ECS) · WAS Micrometer (Cloud Map DNS SD) Grafana 표시 | 공동 | 2 | `2.4`, `3.1` |
+| `5.1` | `A01` 수집 · 대시보드 | 모든 exporter (nginx 포함) · WAS Micrometer (Cloud Map DNS SD) Grafana 표시 | 공동 | 2 | `2.4`, `3.1` |
 | `5.2` | Alertmanager 설정 | 후보 감지 규칙, Agent 웹훅 (bearer 토큰 · 보안 그룹), Redis · Nginx 알림 전용 라우트 | 공동 | 1 | `5.1` |
 | `5.3` | 예비 부하측정 (태스크당 처리량) | Bastion k6 로 태스크당 처리량 측정 → 정책 v1 임계값 초안 | 공동 | 1 | `5.2`, `3.3` |
 | `5.4` | `A02` 판정 · 점수화 · 트리거 | 이벤트 수명주기 · 부분 유니크 인덱스, 부하로 이벤트 1회 생성 · 중복 제거 확인 | 공동 | 2 | `4.1`, `5.2`, `2.4` |
