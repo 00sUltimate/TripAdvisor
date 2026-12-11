@@ -32,6 +32,9 @@ compose 는 PostgreSQL 과 함께 관광지 목록 캐시용 Redis 를 띄운다
 외부 Redis 를 쓰면 `REDIS_HOST` · `REDIS_PORT` · `REDIS_PASSWORD` (인증이 없으면 비움) 를 `.env` 에 둔다.
 Redis 에 접속할 수 없어도 앱은 캐시 없이 DB 로 조회한다 (fail-open).
 
+운영에서 `DB_URL` 이 PgBouncer (transaction pooling) 를 가리키면 `DB_DIRECT_URL` 에 PostgreSQL 직결 주소를 준다.
+Flyway 와 Spring Batch 메타데이터만 이 직결 풀 (최대 2, 계정은 `DB_USERNAME` · `DB_PASSWORD`) 을 쓰고, 비워 두면 모두 `DB_URL` 하나로 동작한다.
+
 ## 테스트
 Docker 가 필요하다 (Testcontainers 가 PostgreSQL 과 Redis 를 띄운다). JDK 27 환경에서:
 ```
