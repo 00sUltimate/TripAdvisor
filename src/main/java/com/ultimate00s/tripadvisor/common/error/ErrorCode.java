@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 /** 상수명이 곧 응답의 {@code code} 값이다 (명세 4-8 에러 코드 표). */
 public enum ErrorCode {
     ERR_INVALID_INPUT(HttpStatus.BAD_REQUEST, "Invalid request"),
+    ERR_INVALID_FILTER(HttpStatus.BAD_REQUEST, "Invalid filter"),
     ERR_INVALID_PLAN(HttpStatus.BAD_REQUEST, "Invalid plan"),
     ERR_UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
     ERR_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
