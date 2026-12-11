@@ -67,6 +67,11 @@ management:
       percentiles-histogram:
         # p95 를 Prometheus 에서 histogram_quantile 로 계산한다 (명세 258행)
         http.server.requests: true
+      # p95 > 800ms 판정에 충분한 범위로 bucket 수를 줄인다
+      minimum-expected-value:
+        http.server.requests: 5ms
+      maximum-expected-value:
+        http.server.requests: 10s
   health:
     redis:
       # Redis 는 목록 캐시 (fail-open) 용도라 장애여도 서비스는 정상이다. health 를 DOWN 으로 만들지 않는다
