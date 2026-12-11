@@ -3,10 +3,7 @@ package com.ultimate00s.tripadvisor.place.infrastructure.batch;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/**
- * 관광지 동기화 설정. cron 은 {@code @Scheduled} 가 직접 읽고, 여기서는 모르는 키 거부를 위해서만 받는다.
- * lockTtl 이 없거나 1초 미만이면 바인딩 단계에서 기동을 멈춘다.
- */
+/** cron 은 {@code @Scheduled} 가 직접 읽지만 모르는 키를 거부하므로 여기서도 받는다. */
 @ConfigurationProperties(prefix = "app.place-sync", ignoreUnknownFields = false)
 public record PlaceSyncProperties(String cron, Duration lockTtl) {
 

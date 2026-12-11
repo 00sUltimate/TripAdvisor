@@ -32,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.function.Function;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -400,6 +401,47 @@ class PlaceSyncIntegrationTests {
         assertThat(lock.extend("test", b, ttl)).isTrue();
         assertThat(lock.release("test", b)).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM scheduler_lock", Integer.class)).isZero();
+    }
+
+    @Test
+    void concurrentAcquireOfFreeLockSucceedsExactlyOnce() throws Exception {
+        int threads = 8;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Boolean>> results = IntStream.range(0, threads).mapToObj(i -> pool.submit(() -> {
+                start.await();
+                return lock.acquire("test", UUID.randomUUID(), Duration.ofMinutes(1));
+            })).toList();
+            start.countDown();
+            List<Boolean> acquired = new ArrayList<>();
+            for (Future<Boolean> result : results) {
+                acquired.add(result.get(30, TimeUnit.SECONDS));
+            }
+            assertThat(acquired).containsOnlyOnce(true).hasSize(threads);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void leaseStopsRenewingAfterMaxHold(CapturedOutput output) throws Exception {
+        Duration ttl = Duration.ofSeconds(1);
+        SchedulerLock.Lease lease = lock.lease("test", ttl, Duration.ofMillis(1500)).orElseThrow();
+        try (lease) {
+            // ttl 이 지났어도 maxHold 전에는 연장되어 있다.
+            Thread.sleep(1_200);
+            assertThat(lock.acquire("test", UUID.randomUUID(), ttl)).isFalse();
+            // 연장이 멈추면 마지막 연장에서 ttl 뒤 다른 소유자가 잡는다.
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            boolean taken = false;
+            while (!taken && System.nanoTime() < deadline) {
+                Thread.sleep(100);
+                taken = lock.acquire("test", UUID.randomUUID(), ttl);
+            }
+            assertThat(taken).isTrue();
+        }
+        assertThat(output).contains("Stopped renewing scheduler lock test");
     }
 
     @Test

@@ -57,10 +57,10 @@ public class SchedulerLock {
     }
 
     /**
-     * 새 소유자로 잠금을 잡고, 닫을 때까지 ttl/3 마다 별도 스레드에서 연장한다. 이미 다른 소유자가 갖고 있으면 empty.
-     * 닫으면 연장을 멈추고 해제한다.
+     * 새 소유자로 잠금을 잡고, 닫거나 maxHold 가 지날 때까지 ttl/3 마다 별도 스레드에서 연장한다.
+     * 이미 다른 소유자가 갖고 있으면 empty. 닫으면 연장을 멈추고 해제한다.
      */
-    public Optional<Lease> lease(String name, Duration ttl) {
+    public Optional<Lease> lease(String name, Duration ttl, Duration maxHold) {
         UUID owner = UUID.randomUUID();
         if (!acquire(name, owner, ttl)) {
             return Optional.empty();
@@ -68,7 +68,17 @@ public class SchedulerLock {
         ScheduledExecutorService renewer = Executors.newSingleThreadScheduledExecutor(
                 Thread.ofPlatform().name("scheduler-lock-" + name).daemon().factory());
         long period = ttl.toMillis() / 3;
-        renewer.scheduleAtFixedRate(() -> renew(name, owner, ttl), period, period, TimeUnit.MILLISECONDS);
+        long start = System.nanoTime();
+        renewer.scheduleAtFixedRate(() -> {
+            // 멈춘 (hung) 실행이 잠금을 영원히 쥐지 않게 한다. 그 뒤 중복 실행은 실행 행의 stale 판정이 막는다.
+            if (System.nanoTime() - start > maxHold.toNanos()) {
+                log.warn("Stopped renewing scheduler lock {} (owner {}) after holding it for {}", name, owner,
+                        maxHold);
+                renewer.shutdown();
+                return;
+            }
+            renew(name, owner, ttl);
+        }, period, period, TimeUnit.MILLISECONDS);
         return Optional.of(new Lease(name, owner, renewer));
     }
 
@@ -78,7 +88,7 @@ public class SchedulerLock {
             if (!extend(name, owner, ttl)) {
                 log.error("Lost scheduler lock {} (owner {}): another task may run concurrently", name, owner);
             }
-        } catch (DataAccessException e) {
+        } catch (RuntimeException e) {
             log.error("Failed to extend scheduler lock {} (owner {})", name, owner, e);
         }
     }
@@ -98,7 +108,7 @@ public class SchedulerLock {
 
         @Override
         public void close() {
-            renewer.shutdownNow();
+            renewer.shutdown();
             try {
                 if (!renewer.awaitTermination(RENEWER_STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
                     log.warn("Renewer of scheduler lock {} did not stop within {}", name, RENEWER_STOP_TIMEOUT);

@@ -38,5 +38,7 @@ class PlaceSyncPropertiesTests {
         runner.withPropertyValues("app.place-sync.cron=-", "app.place-sync.lock-ttl=10m").run(context ->
                 assertThat(context.getBean(PlaceSyncProperties.class))
                         .isEqualTo(new PlaceSyncProperties("-", Duration.ofMinutes(10))));
+        runner.withPropertyValues("app.place-sync.lock-ttl=1s").run(context ->
+                assertThat(context.getBean(PlaceSyncProperties.class).lockTtl()).isEqualTo(Duration.ofSeconds(1)));
     }
 }

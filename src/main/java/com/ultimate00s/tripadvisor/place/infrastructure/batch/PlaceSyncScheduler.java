@@ -78,7 +78,8 @@ public class PlaceSyncScheduler {
      * 동기 실행이라 끝난 JobExecution 을 돌려준다. 확인부터 끝날 때까지 잠금을 쥔다.
      */
     public Optional<JobExecution> launch() throws JobExecutionException {
-        Optional<SchedulerLock.Lease> lease = lock.lease(PlaceSyncJobConfig.JOB_NAME, properties.lockTtl());
+        Optional<SchedulerLock.Lease> lease = lock.lease(PlaceSyncJobConfig.JOB_NAME, properties.lockTtl(),
+                STALE_AFTER);
         if (lease.isEmpty()) {
             log.warn("Skipped {}: scheduler lock is held by another launch", PlaceSyncJobConfig.JOB_NAME);
             return Optional.empty();
