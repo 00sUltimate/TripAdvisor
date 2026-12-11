@@ -11,9 +11,12 @@ import com.ultimate00s.tripadvisor.place.FakeTourApi.Request;
 import com.ultimate00s.tripadvisor.place.infrastructure.batch.PlaceSyncScheduler;
 import com.ultimate00s.tripadvisor.place.infrastructure.external.TourApiException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,7 +28,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.infrastructure.item.ExecutionContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -34,6 +42,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.web.util.UriUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -69,6 +78,18 @@ class PlaceSyncIntegrationTests {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    JobRepository jobRepository;
+
+    // KST 정오로 옮긴 시계: 테스트 도중 자정을 넘어 "오늘" 이 바뀌지 않는다. 흐르는 시계라 실행마다 requestedAt 이 다르다.
+    @TestBean(name = "placeSyncClock")
+    Clock placeSyncClock;
+
+    static Clock placeSyncClock() {
+        ZonedDateTime now = ZonedDateTime.now(KST);
+        return Clock.offset(Clock.system(KST), Duration.between(now, now.toLocalDate().atTime(12, 0).atZone(KST)));
+    }
+
     volatile String overviewPrefix = "overview";
 
     @BeforeEach
@@ -78,7 +99,9 @@ class PlaceSyncIntegrationTests {
         api.requests.clear();
         overviewPrefix = "overview";
         api.handler = full(List.of(
-                List.of(place(1001, "11", "110", V1, null),
+                // NUL 은 PostgreSQL 이 거부하므로 지워져 "title 1001" · "addr1 1001" 이 된다.
+                List.of(place(1001, "title\\u0000 1001", "addr1 1001", "\\u0000", "11", "110", V1, null,
+                                "https://example.com/1001.jpg"),
                         place(1002, "😀".repeat(201), "a".repeat(200), "b".repeat(100), "41", "", V1, null,
                                 "https://example.com/" + "x".repeat(481))),
                 List.of(place(1003, "41", "360", V1, null),
@@ -94,13 +117,17 @@ class PlaceSyncIntegrationTests {
                         "lDongSignguNm":"종로구","rnum":1},{"lDongRegnCd":"41","lDongRegnNm":"경기도",\
                         "lDongSignguCd":"360","lDongSignguNm":"남양주시","rnum":2}]}""")
                     // 1건이면 item 이 배열이 아니라 객체로 온다.
-                    : ok(1, "{\"item\":{\"rnum\":1,\"code\":\"11\",\"name\":\"서울특별시\"}}");
+                    : ok(1, "{\"item\":{\"rnum\":1,\"code\":\"11\",\"name\":\"서울\\u0000특별시\"}}");
             case "areaBasedList2" -> okList(totalCount, pages.get(request.pageNo() - 1));
             case "areaBasedSyncList2" -> okList(0, List.of());
-            case "detailCommon2" -> "1003".equals(request.param("contentId"))
-                    ? okList(0, List.of())
-                    : okList(1, List.of("{\"contentid\":\"%s\",\"overview\":\"%s %s\"}"
+            case "detailCommon2" -> switch (request.param("contentId")) {
+                case "1003" -> okList(0, List.of());
+                // 게이트웨이는 정상이고 그 contentId 만 거부된 경우
+                case "1002" -> FakeTourApi.json(200, "{\"response\":{\"header\":{\"resultCode\":\"10\","
+                        + "\"resultMsg\":\"INVALID_REQUEST_PARAMETER_ERROR\"}}}");
+                default -> okList(1, List.of("{\"contentid\":\"%s\",\"overview\":\"%s\\u0000 %s\"}"
                             .formatted(request.param("contentId"), overviewPrefix, request.param("contentId"))));
+            };
             default -> throw new IllegalStateException(request.operation());
         };
     }
@@ -137,6 +164,12 @@ class PlaceSyncIntegrationTests {
         assertThat(jdbc.queryForList("SELECT place_id FROM place ORDER BY place_id", Long.class))
                 .containsExactly(1001L, 1002L, 1003L);
         assertThat(jdbc.queryForObject("SELECT overview FROM place WHERE place_id = 1003", String.class)).isEmpty();
+        // 1002 만 거부 (resultCode 10) 되면 "" 로 저장하고 step 은 계속한다.
+        assertThat(jdbc.queryForObject("SELECT overview FROM place WHERE place_id = 1002", String.class)).isEmpty();
+        StepExecution overviewStep = step(execution, "overviewStep");
+        assertThat(overviewStep.getWriteCount()).isEqualTo(2);
+        assertThat(overviewStep.getProcessSkipCount()).isEqualTo(1);
+        assertThat(output).contains("Skipped overview of place 1002: TourAPI result code 10");
         StepExecution placeStep = step(execution, "placeStep");
         assertThat(placeStep.getWriteCount()).isEqualTo(3);
         assertThat(placeStep.getProcessSkipCount()).isEqualTo(1);
@@ -159,14 +192,16 @@ class PlaceSyncIntegrationTests {
         LocalDateTime lastStart = LocalDateTime.now().minusDays(2);
         jdbc.update("UPDATE batch_step_execution SET start_time = ? WHERE step_name = 'placeStep'", lastStart);
         LocalDate from = LocalDate.ofInstant(lastStart.atZone(ZoneId.systemDefault()).toInstant(), KST);
-        LocalDate today = LocalDate.now(KST);
+        LocalDate today = LocalDate.now(placeSyncClock);
         String todayParam = today.format(DateTimeFormatter.BASIC_ISO_DATE);
         api.requests.clear();
         overviewPrefix = "v2";
         Function<Request, Reply> base = api.handler;
         api.handler = request -> "areaBasedSyncList2".equals(request.operation())
                 && todayParam.equals(request.param("modifiedtime"))
-                ? okList(2, List.of(place(1001, "11", "110", V2, "1"), place(1002, "41", "", V1, "0")))
+                ? okList(3, List.of(place(1001, "11", "110", V2, "1"), place(1002, "41", "", V1, "0"),
+                        // 비공개 항목은 필수 값이 비어 변환하지 못해도 숨긴다.
+                        place(1003, "", "", "", "", "", V1, "0", "")))
                 : base.apply(request);
 
         JobExecution execution = scheduler.launch().orElseThrow();
@@ -185,7 +220,8 @@ class PlaceSyncIntegrationTests {
                 .containsEntry("overview", "v2 1001").containsEntry("is_visible", true);
         // showflag 0 → 비공개. modifiedtime 이 같으니 overview 는 그대로 둔다.
         Map<String, Object> b = jdbc.queryForMap("SELECT * FROM place WHERE place_id = 1002");
-        assertThat(b).containsEntry("is_visible", false).containsEntry("overview", "overview 1002");
+        assertThat(b).containsEntry("is_visible", false).containsEntry("overview", "");
+        assertThat(jdbc.queryForObject("SELECT is_visible FROM place WHERE place_id = 1003", Boolean.class)).isFalse();
         assertThat(api.requests("detailCommon2")).extracting(r -> r.param("contentId")).containsExactly("1001");
     }
 
@@ -200,7 +236,15 @@ class PlaceSyncIntegrationTests {
                         <returnAuthMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</returnAuthMsg>\
                         <returnReasonCode>22</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>"""),
                 // 응답 없이 끊기면 RestClient 예외 메시지에 요청 URL (키 포함) 이 담긴다.
-                new Reply(200, "application/json", null));
+                new Reply(200, "application/json", null),
+                // 서버가 오류 메시지에 키를 되돌려 줘도 예외 · 로그에 남지 않아야 한다.
+                serviceError(200, "30", KEY + " " + ENCODED_KEY),
+                FakeTourApi.json(200, "{\"response\":{\"header\":{\"resultCode\":\"10\",\"resultMsg\":\""
+                        + KEY + " " + ENCODED_KEY + "\"}}}"),
+                // 본문이 정상이어도 HTTP 상태가 실패면 실패다.
+                FakeTourApi.json(500, "{\"response\":{\"header\":{\"resultCode\":\"0000\","
+                        + "\"resultMsg\":\"OK\"},"
+                        + "\"body\":{\"items\":\"\",\"numOfRows\":0,\"pageNo\":1,\"totalCount\":0}}}"));
         List<String> codes = new ArrayList<>();
         for (Reply error : errors) {
             api.handler = request -> error;
@@ -219,7 +263,7 @@ class PlaceSyncIntegrationTests {
                     .forEach(f -> codes.add(((TourApiException) f).code()));
             assertThat(execution.getExitStatus().getExitDescription()).doesNotContain(KEY).doesNotContain(ENCODED_KEY);
         }
-        assertThat(codes).containsExactly("10", "30", "22", null);
+        assertThat(codes).containsExactly("10", "30", "22", null, "30", "10", "0000");
         assertThat(api.requests).isNotEmpty()
                 .allSatisfy(request -> assertThat(request.param("serviceKey")).isEqualTo(KEY));
         assertThat(output).doesNotContain(KEY).doesNotContain(ENCODED_KEY);
@@ -232,7 +276,7 @@ class PlaceSyncIntegrationTests {
         List<String> places = LongStream.rangeClosed(2001, 2150).mapToObj(id -> place(id, "11", "110", V1, null))
                 .toList();
         Function<Request, Reply> normal = full(List.of(places), places.size());
-        // 첫 묶음 (100건) 은 커밋되고 다음 묶음에서 한도 초과가 난다.
+        // 건마다 커밋하므로 2121 에서 한도 초과가 나도 2001~2120 은 남는다.
         api.handler = request -> "detailCommon2".equals(request.operation())
                 && Long.parseLong(request.param("contentId")) > 2120
                 ? serviceError(200, "22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")
@@ -246,7 +290,7 @@ class PlaceSyncIntegrationTests {
         assertThat(first.getAllFailureExceptions()).anySatisfy(f ->
                 assertThat(f).isInstanceOfSatisfying(TourApiException.class, e -> assertThat(e.code()).isEqualTo("22")));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM place WHERE overview IS NOT NULL", Integer.class))
-                .isEqualTo(100);
+                .isEqualTo(120);
 
         api.requests.clear();
         api.handler = normal;
@@ -256,7 +300,55 @@ class PlaceSyncIntegrationTests {
         assertThat(second.getJobParameters().getString("mode")).isEqualTo("INCREMENTAL");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM place WHERE overview IS NULL", Integer.class)).isZero();
         assertThat(api.requests("detailCommon2")).extracting(r -> Long.parseLong(r.param("contentId")))
-                .containsExactlyElementsOf(LongStream.rangeClosed(2101, 2150).boxed().toList());
+                .containsExactlyElementsOf(LongStream.rangeClosed(2121, 2150).boxed().toList());
+    }
+
+    @Test
+    void staleRunningExecutionIsMarkedFailedAndLaunchProceeds(CapturedOutput output) throws Exception {
+        JobExecution stale = runningExecution(Duration.ofHours(2));
+
+        JobExecution execution = scheduler.launch().orElseThrow();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbc.queryForMap("SELECT status, end_time IS NOT NULL AS ended, exit_message"
+                + " FROM batch_job_execution WHERE job_execution_id = ?", stale.getId()))
+                .containsEntry("status", "FAILED").containsEntry("ended", true)
+                .hasEntrySatisfying("exit_message", m -> assertThat((String) m).contains("stale"));
+        assertThat(jdbc.queryForMap("SELECT status, end_time IS NOT NULL AS ended, exit_message"
+                + " FROM batch_step_execution WHERE job_execution_id = ?", stale.getId()))
+                .containsEntry("status", "FAILED").containsEntry("ended", true)
+                .hasEntrySatisfying("exit_message", m -> assertThat((String) m).contains("stale"));
+        assertThat(output).contains("Marked stale placeSyncJob execution " + stale.getId());
+    }
+
+    @Test
+    void recentlyUpdatedRunningExecutionSkipsLaunch() throws Exception {
+        JobExecution running = runningExecution(Duration.ofMinutes(10));
+
+        assertThat(scheduler.launch()).isEmpty();
+
+        assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution WHERE job_execution_id = ?",
+                String.class, running.getId())).isEqualTo("STARTED");
+        assertThat(api.requests).isEmpty();
+    }
+
+    /** 프로세스가 죽어 STARTED 로 남은 실행을 흉내 낸다. 시각은 앱 Clock 기준 age 전으로 되돌린다. */
+    private JobExecution runningExecution(Duration age) throws Exception {
+        JobParameters parameters = new JobParametersBuilder().addString("requestedAt", "crashed").toJobParameters();
+        JobInstance instance = jobRepository.createJobInstance("placeSyncJob", parameters);
+        JobExecution execution = jobRepository.createJobExecution(instance, parameters, new ExecutionContext());
+        execution.setStatus(BatchStatus.STARTED);
+        execution.setStartTime(LocalDateTime.now());
+        jobRepository.update(execution);
+        StepExecution step = jobRepository.createStepExecution("placeStep", execution);
+        step.setStatus(BatchStatus.STARTED);
+        jobRepository.update(step);
+        LocalDateTime then = LocalDateTime.ofInstant(placeSyncClock.instant(), ZoneId.systemDefault()).minus(age);
+        jdbc.update("UPDATE batch_job_execution SET create_time = ?, start_time = ?, last_updated = ?"
+                + " WHERE job_execution_id = ?", then, then, then, execution.getId());
+        jdbc.update("UPDATE batch_step_execution SET create_time = ?, start_time = ?, last_updated = ?"
+                + " WHERE job_execution_id = ?", then, then, then, execution.getId());
+        return execution;
     }
 
     private static StepExecution step(JobExecution execution, String name) {

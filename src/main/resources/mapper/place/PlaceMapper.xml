@@ -36,8 +36,17 @@
             synced_at = now()
     </insert>
 
-    <select id="findIdsWithoutOverview" resultType="long">
-        SELECT place_id FROM place WHERE overview IS NULL AND is_visible ORDER BY place_id LIMIT #{limit}
+    <update id="hidePlaces">
+        UPDATE place SET is_visible = false, synced_at = now()
+        WHERE place_id IN
+        <foreach collection="placeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <!-- afterId 커서로 앞쪽의 이미 채운 행을 다시 훑지 않는다 (PK 인덱스 범위 스캔) -->
+    <select id="findNextIdWithoutOverview" resultType="long">
+        SELECT place_id FROM place
+        WHERE place_id &gt; #{afterId} AND overview IS NULL AND is_visible
+        ORDER BY place_id LIMIT 1
     </select>
 
     <update id="updateOverview">

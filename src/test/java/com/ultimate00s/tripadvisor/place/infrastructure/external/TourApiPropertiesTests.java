@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class TourApiPropertiesTests {
@@ -31,7 +32,9 @@ class TourApiPropertiesTests {
     @Test
     void unknownKeyFailsStartup() {
         runner.withPropertyValues("app.tour-api.service-key=" + KEY, "app.tour-api.servce-key=typo")
-                .run(context -> assertThat(context).hasFailed());
+                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .isInstanceOf(UnboundConfigurationPropertiesException.class)
+                        .hasMessageContaining("app.tour-api.servce-key"));
     }
 
     @Test

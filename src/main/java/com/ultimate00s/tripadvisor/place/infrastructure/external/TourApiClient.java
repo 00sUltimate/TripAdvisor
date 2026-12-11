@@ -75,51 +75,77 @@ public class TourApiClient {
     /** 법정동 시도 목록 (ldongCode2). */
     public TourPage<AreaCode> sidoCodes(int pageNo) {
         return page("ldongCode2", Map.of(), pageNo, item -> new AreaCode(
-                Integer.parseInt(item.path("code").asString("")), AreaCode.SIDO, required(item, "name")));
+                Integer.parseInt(text(item, "code")), AreaCode.SIDO, required(item, "name")), null);
     }
 
     /** 법정동 시도 · 시군구 쌍 전체 (ldongCode2?lDongListYn=Y). */
     public TourPage<AreaCode> sigunguCodes(int pageNo) {
         return page("ldongCode2", Map.of("lDongListYn", "Y"), pageNo, item -> new AreaCode(
-                Integer.parseInt(item.path("lDongRegnCd").asString("")),
-                Integer.parseInt(item.path("lDongSignguCd").asString("")),
-                required(item, "lDongSignguNm")));
+                Integer.parseInt(text(item, "lDongRegnCd")),
+                Integer.parseInt(text(item, "lDongSignguCd")),
+                required(item, "lDongSignguNm")), null);
     }
 
     /** 전체 관광지 (areaBasedList2). 이 목록에는 showflag 가 없어 모두 공개로 받는다. */
     public TourPage<SourcePlace> areaBasedList(int pageNo) {
-        return page("areaBasedList2", Map.of(), pageNo, item -> toPlace(item, true));
+        return page("areaBasedList2", Map.of(), pageNo, item -> toPlace(item, true), null);
     }
 
-    /** day (KST) 하루 동안 바뀐 관광지 (areaBasedSyncList2). showflag 가 "1" 이 아니면 비공개. */
+    /**
+     * day (KST) 하루 동안 바뀐 관광지 (areaBasedSyncList2). showflag 가 "1" 이 아니면 비공개.
+     * 비공개 항목은 필수 값이 비어 변환하지 못해도 contentid 만 읽히면 hiddenIds 로 돌려준다.
+     */
     public TourPage<SourcePlace> areaBasedSyncList(LocalDate day, int pageNo) {
         return page("areaBasedSyncList2", Map.of("modifiedtime", day.format(DAY)), pageNo,
-                item -> toPlace(item, "1".equals(item.path("showflag").asString(""))));
+                item -> toPlace(item, isVisible(item)),
+                item -> isVisible(item) ? null : Long.valueOf(text(item, "contentid")));
     }
 
-    /** detailCommon2 의 overview. 없으면 "" (다시 조회 대상이 되지 않게). */
+    private static boolean isVisible(JsonNode item) {
+        return "1".equals(text(item, "showflag"));
+    }
+
+    /** detailCommon2 의 overview. 없으면 "" (다시 조회 대상이 되지 않게). 그 contentId 만의 거부는 itemLevel 예외. */
     public String overview(long contentId) {
         JsonNode body = call("detailCommon2", Map.of("contentId", Long.toString(contentId)), 1);
         List<JsonNode> items = items(body);
-        return items.isEmpty() ? "" : items.getFirst().path("overview").asString("");
+        return items.isEmpty() ? "" : text(items.getFirst(), "overview");
     }
 
+    /** hiddenId 는 변환 실패 항목에서 숨길 contentid 를 꺼낸다 (null 이면 숨기지 않음). */
     private <T> TourPage<T> page(String operation, Map<String, String> params, int pageNo,
-                                 Function<JsonNode, T> converter) {
+                                 Function<JsonNode, T> converter, Function<JsonNode, Long> hiddenId) {
         JsonNode body = call(operation, params, pageNo);
         List<JsonNode> items = items(body);
         List<T> converted = new ArrayList<>(items.size());
+        List<Long> hidden = new ArrayList<>();
         for (JsonNode item : items) {
             try {
                 converted.add(converter.apply(item));
             } catch (IllegalArgumentException | DateTimeException e) {
                 // 항목 하나의 불량 값으로 동기화 전체를 멈추지 않는다. 건너뛴 수는 step 집계에 남는다.
                 log.warn("Skipped TourAPI {} item contentid={} code={}: {}", operation,
-                        item.path("contentid").asString(""), item.path("code").asString(""), e.getMessage());
+                        text(item, "contentid"), text(item, "code"), e.getMessage());
+                hideIfPossible(item, hiddenId, hidden);
             }
         }
         return new TourPage<>(converted, items.size(), items.size() - converted.size(),
-                body.path("totalCount").asInt(0));
+                body.path("totalCount").asInt(0), hidden);
+    }
+
+    private static void hideIfPossible(JsonNode item, Function<JsonNode, Long> hiddenId, List<Long> hidden) {
+        if (hiddenId == null) {
+            return;
+        }
+        try {
+            Long id = hiddenId.apply(item);
+            if (id != null) {
+                hidden.add(id);
+            }
+        } catch (NumberFormatException e) {
+            // contentid 조차 숫자가 아니면 가리킬 행이 없다. 위에서 이미 WARN 을 남겼다.
+            log.debug("Hidden item has no numeric contentid: {}", e.getMessage());
+        }
     }
 
     private static List<JsonNode> items(JsonNode body) {
@@ -133,22 +159,22 @@ public class TourApiClient {
     }
 
     private static SourcePlace toPlace(JsonNode item, boolean visible) {
-        String regn = item.path("lDongRegnCd").asString("");
+        String regn = text(item, "lDongRegnCd");
         if (regn.isBlank()) {
             throw new IllegalArgumentException("lDongRegnCd is empty");
         }
-        LocalDateTime modified = LocalDateTime.parse(item.path("modifiedtime").asString(""), MODIFIED_TIME);
-        String thumbnail = blankToNull(item.path("firstimage").asString(""));
+        LocalDateTime modified = LocalDateTime.parse(text(item, "modifiedtime"), MODIFIED_TIME);
+        String thumbnail = blankToNull(text(item, "firstimage"));
         return new SourcePlace(
-                Long.parseLong(item.path("contentid").asString("")),
-                Integer.parseInt(item.path("contenttypeid").asString("")),
+                Long.parseLong(text(item, "contentid")),
+                Integer.parseInt(text(item, "contenttypeid")),
                 truncate(required(item, "title"), TITLE_MAX),
-                truncate(blankToNull(Stream.of(item.path("addr1").asString(""), item.path("addr2").asString(""))
+                truncate(blankToNull(Stream.of(text(item, "addr1"), text(item, "addr2"))
                         .filter(StringUtils::hasText).collect(Collectors.joining(" "))), ADDR_MAX),
                 Integer.parseInt(regn),
-                optionalInt(item.path("lDongSignguCd").asString("")),
-                coordinate(item.path("mapy").asString(""), 90),
-                coordinate(item.path("mapx").asString(""), 180),
+                optionalInt(text(item, "lDongSignguCd")),
+                coordinate(text(item, "mapy"), 90),
+                coordinate(text(item, "mapx"), 180),
                 thumbnail != null && codePoints(thumbnail) > THUMBNAIL_MAX ? null : thumbnail,
                 visible,
                 modified.atZone(KST).toOffsetDateTime());
@@ -174,7 +200,7 @@ public class TourApiClient {
             // RestClient 예외 메시지는 서비스키가 든 URL 을 담으므로 cause 로 넘기지 않는다.
             Throwable root = e.getMostSpecificCause();
             throw new TourApiException("TourAPI " + operation + " request failed: "
-                    + mask(root.getClass().getName() + ": " + root.getMessage()), null);
+                    + mask(root.getClass().getName() + ": " + root.getMessage()), null, false);
         }
         return parse(operation, response);
     }
@@ -188,19 +214,22 @@ public class TourApiClient {
             Matcher reason = XML_REASON.matcher(response.body());
             String code = reason.find() ? reason.group(1) : null;
             throw new TourApiException("TourAPI " + operation + " returned a non-JSON body (HTTP " + response.status()
-                    + ", reason code " + code + ")", code);
+                    + ", reason code " + code + ")", code, false);
         }
         JsonNode error = root.path("OpenAPI_ServiceResponse").path("cmmMsgHeader");
         if (!error.isMissingNode()) {
             String code = error.path("returnReasonCode").asString("");
             throw new TourApiException("TourAPI " + operation + " failed (HTTP " + response.status()
-                    + ", reason code " + code + ", " + mask(error.path("errMsg").asString("")) + ")", code);
+                    + ", reason code " + code + ", " + mask(error.path("errMsg").asString("")) + ")", code, false);
         }
         JsonNode header = root.path("response").path("header");
         String code = header.path("resultCode").asString("");
-        if (response.status() / 100 != 2 || !OK.equals(code)) {
+        boolean success = response.status() / 100 == 2;
+        if (!success || !OK.equals(code)) {
+            // 게이트웨이 · 전송은 정상인데 본문 resultCode 만 실패면 그 요청 대상만의 문제다.
             throw new TourApiException("TourAPI " + operation + " failed (HTTP " + response.status()
-                    + ", result code " + code + ", " + mask(header.path("resultMsg").asString("")) + ")", code);
+                    + ", result code " + code + ", " + mask(header.path("resultMsg").asString("")) + ")",
+                    code, success);
         }
         return root.path("response").path("body");
     }
@@ -211,8 +240,13 @@ public class TourApiClient {
                 .replace(UriUtils.encode(key, StandardCharsets.UTF_8), "***");
     }
 
+    /** 응답 문자열 값. PostgreSQL 은 text 의 NUL 을 거부해 페이지 전체가 실패하므로 지운다. */
+    private static String text(JsonNode item, String field) {
+        return item.path(field).asString("").replace("\0", "");
+    }
+
     private static String required(JsonNode item, String field) {
-        String value = item.path(field).asString("");
+        String value = text(item, field);
         if (value.isBlank()) {
             throw new IllegalArgumentException(field + " is empty");
         }
