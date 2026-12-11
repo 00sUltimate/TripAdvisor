@@ -3,9 +3,9 @@ package com.ultimate00s.tripadvisor.member.application;
 import com.ultimate00s.tripadvisor.common.config.JwtProperties;
 import com.ultimate00s.tripadvisor.common.error.BusinessException;
 import com.ultimate00s.tripadvisor.common.error.ErrorCode;
-import com.ultimate00s.tripadvisor.common.validation.InputText;
 import com.ultimate00s.tripadvisor.member.domain.Member;
 import com.ultimate00s.tripadvisor.member.domain.MemberRepository;
+import com.ultimate00s.tripadvisor.member.domain.Password;
 import com.ultimate00s.tripadvisor.member.domain.RefreshToken;
 import com.ultimate00s.tripadvisor.member.domain.RefreshTokenRepository;
 import java.nio.charset.StandardCharsets;
@@ -57,7 +57,7 @@ public class AuthService {
     /** email 은 호출자가 정규화해 넘긴다. 이메일 없음과 비밀번호 불일치를 구분하지 않는다. */
     public TokenPair login(String email, String password) {
         // BCrypt 는 72바이트 너머를 잘라 비교하므로, 앞부분이 같은 긴 입력이 통과하지 않게 막는다.
-        if (!InputText.fitsBcrypt(password)) {
+        if (!Password.fitsBcrypt(password)) {
             throw new BusinessException(ErrorCode.ERR_LOGIN_FAILED, ErrorCode.ERR_LOGIN_FAILED.message());
         }
         Optional<Member> member = members.findByEmail(email);

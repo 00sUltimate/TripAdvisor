@@ -3,6 +3,7 @@ package com.ultimate00s.tripadvisor.member.presentation;
 import com.ultimate00s.tripadvisor.common.validation.InputText;
 import com.ultimate00s.tripadvisor.member.application.MemberService;
 import com.ultimate00s.tripadvisor.member.domain.Member;
+import com.ultimate00s.tripadvisor.member.domain.Password;
 import com.ultimate00s.tripadvisor.member.domain.Role;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
@@ -22,6 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/members")
 public class MemberController {
+
+    private static final int NICKNAME_MAX_LENGTH = 30;
 
     private final MemberService memberService;
 
@@ -58,14 +61,14 @@ public class MemberController {
             return email == null || InputText.isWellFormed(email);
         }
 
-        @AssertTrue(message = "password must be 8-64 characters and at most 72 bytes in UTF-8")
+        @AssertTrue(message = "password must be 8 to 64 characters and at most 72 bytes in UTF-8")
         public boolean isPasswordValid() {
-            return password == null || (InputText.isValidText(password, 8, 64) && InputText.fitsBcrypt(password));
+            return password == null || Password.isValid(password);
         }
 
-        @AssertTrue(message = "nickname must be 1-30 characters without NUL or unpaired surrogates")
+        @AssertTrue(message = "nickname must be 1 to 30 characters without NUL or unpaired surrogates")
         public boolean isNicknameValid() {
-            return nickname == null || InputText.isValidText(nickname, 30);
+            return nickname == null || InputText.isValidText(nickname, NICKNAME_MAX_LENGTH);
         }
     }
 

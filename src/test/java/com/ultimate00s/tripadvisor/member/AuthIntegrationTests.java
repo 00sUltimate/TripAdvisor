@@ -139,6 +139,7 @@ class AuthIntegrationTests {
                 "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"" + "n".repeat(31) + "\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + "가".repeat(30) + "\",\"nickname\":\"n\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + "가".repeat(25) + "\",\"nickname\":\"n\"}",
+                "{\"email\":\"a@example.com\",\"password\":\"" + "😀".repeat(4) + "\",\"nickname\":\"n\"}",
                 "{\"email\":\"a@example.com\",\"password\":\"" + PASSWORD + "\",\"nickname\":\"" + "😀".repeat(31) + "\"}",
                 "{not json",
                 // 문자열 필드에 숫자 · 불리언은 문자열로 바꿔 받지 않는다.
@@ -167,6 +168,10 @@ class AuthIntegrationTests {
                         "{\"email\":\"" + email + "\",\"password\":\"" + password + "\",\"nickname\":\"" + "😀".repeat(30) + "\"}"))
                 .andExpect(status().isCreated());
         mockMvc.perform(json(post("/api/v1/auth/login"), loginBody(email, password))).andExpect(status().isOk());
+        // 이모지 8자는 UTF-16 16단위 · 32바이트지만 코드 포인트로는 8자라 통과한다 (4자는 400).
+        mockMvc.perform(json(post("/api/v1/members"),
+                        "{\"email\":\"em" + SEQ.incrementAndGet() + "@example.com\",\"password\":\"" + "😀".repeat(8) + "\",\"nickname\":\"n\"}"))
+                .andExpect(status().isCreated());
         expectError(mockMvc.perform(json(post("/api/v1/auth/login"), loginBody(email, password + "가"))),
                 401, "ERR_LOGIN_FAILED");
     }
