@@ -20,6 +20,7 @@ public enum ErrorCode {
     ERR_METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
     ERR_EMAIL_DUPLICATED(HttpStatus.CONFLICT, "Email already registered"),
     ERR_REVIEW_DUPLICATED(HttpStatus.CONFLICT, "Review already exists for this place"),
+    ERR_SERVICE_READ_ONLY(HttpStatus.SERVICE_UNAVAILABLE, "Service is temporarily read-only"),
     ERR_INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
 
     private final HttpStatus status;
