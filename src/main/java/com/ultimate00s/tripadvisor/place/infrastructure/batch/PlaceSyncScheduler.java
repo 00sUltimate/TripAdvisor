@@ -19,6 +19,7 @@ import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -30,6 +31,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @EnableScheduling
+@EnableConfigurationProperties(PlaceSyncProperties.class)
 public class PlaceSyncScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(PlaceSyncScheduler.class);
@@ -50,14 +52,19 @@ public class PlaceSyncScheduler {
     private final Job placeSyncJob;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final SchedulerLock lock;
+    private final PlaceSyncProperties properties;
 
     public PlaceSyncScheduler(JobOperator jobOperator, JobRepository jobRepository, Job placeSyncJob,
-                              JdbcTemplate jdbc, @Qualifier(PlaceSyncJobConfig.CLOCK) Clock clock) {
+                              JdbcTemplate jdbc, @Qualifier(PlaceSyncJobConfig.CLOCK) Clock clock,
+                              SchedulerLock lock, PlaceSyncProperties properties) {
         this.jobOperator = jobOperator;
         this.jobRepository = jobRepository;
         this.placeSyncJob = placeSyncJob;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.lock = lock;
+        this.properties = properties;
     }
 
     @Scheduled(cron = "${app.place-sync.cron}", zone = "Asia/Seoul")
@@ -66,10 +73,23 @@ public class PlaceSyncScheduler {
     }
 
     /**
-     * 실행 중인 placeSyncJob 이 있으면 건너뛰고 empty. 단 STALE_AFTER 넘게 갱신이 없는 실행은 죽은 것으로 보고
-     * FAILED 로 정리한 뒤 진행한다. 동기 실행이라 끝난 JobExecution 을 돌려준다.
+     * 다른 태스크가 잠금 (scheduler_lock) 을 갖고 있거나 실행 중인 placeSyncJob 이 있으면 건너뛰고 empty.
+     * 단 STALE_AFTER 넘게 갱신이 없는 실행은 죽은 것으로 보고 FAILED 로 정리한 뒤 진행한다.
+     * 동기 실행이라 끝난 JobExecution 을 돌려준다. 확인부터 끝날 때까지 잠금을 쥔다.
      */
     public Optional<JobExecution> launch() throws JobExecutionException {
+        Optional<SchedulerLock.Lease> lease = lock.lease(PlaceSyncJobConfig.JOB_NAME, properties.lockTtl());
+        if (lease.isEmpty()) {
+            log.warn("Skipped {}: scheduler lock is held by another launch", PlaceSyncJobConfig.JOB_NAME);
+            return Optional.empty();
+        }
+        SchedulerLock.Lease held = lease.get();
+        try (held) {
+            return launchLocked();
+        }
+    }
+
+    private Optional<JobExecution> launchLocked() throws JobExecutionException {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault());
         for (JobExecution running : jobRepository.findRunningJobExecutions(PlaceSyncJobConfig.JOB_NAME)) {
             // 목록 조회 결과는 step 실행을 다 싣지 않을 수 있어 다시 읽는다.

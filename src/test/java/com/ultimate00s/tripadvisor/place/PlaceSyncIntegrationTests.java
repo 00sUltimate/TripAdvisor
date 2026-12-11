@@ -5,14 +5,18 @@ import static com.ultimate00s.tripadvisor.place.FakeTourApi.okList;
 import static com.ultimate00s.tripadvisor.place.FakeTourApi.place;
 import static com.ultimate00s.tripadvisor.place.FakeTourApi.serviceError;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ultimate00s.tripadvisor.place.FakeTourApi.Reply;
 import com.ultimate00s.tripadvisor.place.FakeTourApi.Request;
 import com.ultimate00s.tripadvisor.place.infrastructure.batch.PlaceSyncScheduler;
+import com.ultimate00s.tripadvisor.place.infrastructure.batch.SchedulerLock;
 import com.ultimate00s.tripadvisor.place.infrastructure.external.TourApiException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -21,6 +25,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +60,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** placeSyncJob 을 실제 PostgreSQL 과 가짜 TourAPI 로 돌린다. 키 · 서명키는 테스트 전용 값이다. */
-@SpringBootTest(properties = {"JWT_SECRET=test-only-jwt-secret-0123456789abcdef", "app.place-sync.cron=-"})
+// lock-ttl 을 짧게 줘 실행 중 연장이 실제로 일어나게 한다.
+@SpringBootTest(properties = {"JWT_SECRET=test-only-jwt-secret-0123456789abcdef", "app.place-sync.cron=-",
+        "app.place-sync.lock-ttl=2s"})
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
 class PlaceSyncIntegrationTests {
@@ -61,6 +74,7 @@ class PlaceSyncIntegrationTests {
     static final String V1 = "20261201120000";
     static final String V2 = "20261210093000";
     static final FakeTourApi api = new FakeTourApi();
+    static final String PLACE_SYNC_LOCK = "placeSyncJob";
 
     @Container
     @ServiceConnection
@@ -81,13 +95,38 @@ class PlaceSyncIntegrationTests {
     @Autowired
     JobRepository jobRepository;
 
+    @Autowired
+    SchedulerLock lock;
+
     // KST 정오로 옮긴 시계: 테스트 도중 자정을 넘어 "오늘" 이 바뀌지 않는다. 흐르는 시계라 실행마다 requestedAt 이 다르다.
     @TestBean(name = "placeSyncClock")
     Clock placeSyncClock;
 
+    static volatile boolean clockFails;
+
     static Clock placeSyncClock() {
         ZonedDateTime now = ZonedDateTime.now(KST);
-        return Clock.offset(Clock.system(KST), Duration.between(now, now.toLocalDate().atTime(12, 0).atZone(KST)));
+        Clock noon = Clock.offset(Clock.system(KST), Duration.between(now, now.toLocalDate().atTime(12, 0).atZone(KST)));
+        // clockFails 면 launch 도중 예외를 내게 한다.
+        return new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return noon.getZone();
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return noon.withZone(zone);
+            }
+
+            @Override
+            public Instant instant() {
+                if (clockFails) {
+                    throw new IllegalStateException("test clock failure");
+                }
+                return noon.instant();
+            }
+        };
     }
 
     volatile String overviewPrefix = "overview";
@@ -95,7 +134,9 @@ class PlaceSyncIntegrationTests {
     @BeforeEach
     void reset() {
         jdbc.execute("TRUNCATE place, area_code, batch_job_instance, batch_job_execution, batch_job_execution_params,"
-                + " batch_job_execution_context, batch_step_execution, batch_step_execution_context CASCADE");
+                + " batch_job_execution_context, batch_step_execution, batch_step_execution_context, scheduler_lock"
+                + " CASCADE");
+        clockFails = false;
         api.requests.clear();
         overviewPrefix = "overview";
         api.handler = full(List.of(
@@ -330,6 +371,98 @@ class PlaceSyncIntegrationTests {
         assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution WHERE job_execution_id = ?",
                 String.class, running.getId())).isEqualTo("STARTED");
         assertThat(api.requests).isEmpty();
+    }
+
+    @Test
+    void lockIsTakenOnlyWhenFreeOrExpiredAndOnlyByItsOwnerExtendedOrReleased() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        Duration ttl = Duration.ofMinutes(1);
+        assertThat(lock.acquire("test", a, ttl)).isTrue();
+        Map<String, Object> heldByA = lockRow("test");
+
+        assertThat(lock.acquire("test", b, ttl)).isFalse();
+        assertThat(lock.extend("test", b, ttl)).isFalse();
+        assertThat(lock.release("test", b)).isFalse();
+        assertThat(lockRow("test")).isEqualTo(heldByA).containsEntry("owner", a);
+
+        jdbc.update("UPDATE scheduler_lock SET locked_until = now() - interval '1 second' WHERE name = 'test'");
+        assertThat(lock.acquire("test", b, ttl)).isTrue();
+        Map<String, Object> heldByB = lockRow("test");
+        assertThat(heldByB).containsEntry("owner", b);
+        assertThat(jdbc.queryForObject("SELECT locked_until > now() FROM scheduler_lock WHERE name = 'test'",
+                Boolean.class)).isTrue();
+
+        assertThat(lock.extend("test", a, ttl)).isFalse();
+        assertThat(lock.release("test", a)).isFalse();
+        assertThat(lockRow("test")).isEqualTo(heldByB);
+
+        assertThat(lock.extend("test", b, ttl)).isTrue();
+        assertThat(lock.release("test", b)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM scheduler_lock", Integer.class)).isZero();
+    }
+
+    @Test
+    void concurrentLaunchRunsJobOnceAndLockIsRenewedWhileItRuns(CapturedOutput output) throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        Function<Request, Reply> normal = api.handler;
+        api.handler = request -> {
+            entered.countDown();
+            try {
+                if (!proceed.await(60, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("test did not release the blocked request");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return normal.apply(request);
+        };
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<JobExecution>> first = other.submit(scheduler::launch);
+            assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+            Map<String, Object> held = lockRow(PLACE_SYNC_LOCK);
+
+            assertThat(scheduler.launch()).isEmpty();
+
+            // ttl (2s) 을 두 번 넘게 지나도 연장되어 있어 다른 획득이 계속 실패한다.
+            Thread.sleep(5_000);
+            assertThat(lock.acquire(PLACE_SYNC_LOCK, UUID.randomUUID(), Duration.ofSeconds(2))).isFalse();
+            assertThat(scheduler.launch()).isEmpty();
+            assertThat(lockRow(PLACE_SYNC_LOCK)).containsEntry("owner", held.get("owner"));
+            assertThat((BigDecimal) lockRow(PLACE_SYNC_LOCK).get("locked_until"))
+                    .isGreaterThan((BigDecimal) held.get("locked_until"));
+
+            proceed.countDown();
+            assertThat(first.get(60, TimeUnit.SECONDS).orElseThrow().getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        } finally {
+            proceed.countDown();
+            other.shutdownNow();
+        }
+        assertThat(output).contains("Skipped placeSyncJob: scheduler lock is held by another launch")
+                .doesNotContain("is still running").doesNotContain("Lost scheduler lock");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM batch_job_execution", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM scheduler_lock", Integer.class)).isZero();
+        assertThat(Thread.getAllStackTraces().keySet()).noneMatch(t -> t.getName().startsWith("scheduler-lock-"));
+    }
+
+    @Test
+    void failedJobAndExceptionReleaseTheLock() throws Exception {
+        api.handler = request -> serviceError(200, "30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR");
+        assertThat(scheduler.launch().orElseThrow().getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM scheduler_lock", Integer.class)).isZero();
+
+        clockFails = true;
+        assertThatThrownBy(scheduler::launch).isInstanceOf(IllegalStateException.class)
+                .hasMessage("test clock failure");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM scheduler_lock", Integer.class)).isZero();
+    }
+
+    private Map<String, Object> lockRow(String name) {
+        return jdbc.queryForMap("SELECT owner, extract(epoch FROM locked_until) AS locked_until FROM scheduler_lock"
+                + " WHERE name = ?", name);
     }
 
     /** 프로세스가 죽어 STARTED 로 남은 실행을 흉내 낸다. 시각은 앱 Clock 기준 age 전으로 되돌린다. */
