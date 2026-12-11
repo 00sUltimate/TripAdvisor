@@ -1,0 +1,266 @@
+package com.ultimate00s.tripadvisor.place;
+
+import static com.ultimate00s.tripadvisor.place.FakeTourApi.ok;
+import static com.ultimate00s.tripadvisor.place.FakeTourApi.okList;
+import static com.ultimate00s.tripadvisor.place.FakeTourApi.place;
+import static com.ultimate00s.tripadvisor.place.FakeTourApi.serviceError;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.ultimate00s.tripadvisor.place.FakeTourApi.Reply;
+import com.ultimate00s.tripadvisor.place.FakeTourApi.Request;
+import com.ultimate00s.tripadvisor.place.infrastructure.batch.PlaceSyncScheduler;
+import com.ultimate00s.tripadvisor.place.infrastructure.external.TourApiException;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.LongStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.util.UriUtils;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** placeSyncJob 을 실제 PostgreSQL 과 가짜 TourAPI 로 돌린다. 키 · 서명키는 테스트 전용 값이다. */
+@SpringBootTest(properties = {"JWT_SECRET=test-only-jwt-secret-0123456789abcdef", "app.place-sync.cron=-"})
+@Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
+class PlaceSyncIntegrationTests {
+
+    // + / = 가 원문 그대로 전달되는지, 어디에도 새지 않는지 본다.
+    static final String KEY = "test+only/key==";
+    static final String ENCODED_KEY = UriUtils.encode(KEY, StandardCharsets.UTF_8);
+    static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    static final String V1 = "20261201120000";
+    static final String V2 = "20261210093000";
+    static final FakeTourApi api = new FakeTourApi();
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void tourApi(DynamicPropertyRegistry registry) {
+        registry.add("DATA_GO_KR_SERVICE_KEY", () -> KEY);
+        registry.add("app.tour-api.base-url", api::baseUrl);
+    }
+
+    @Autowired
+    PlaceSyncScheduler scheduler;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    volatile String overviewPrefix = "overview";
+
+    @BeforeEach
+    void reset() {
+        jdbc.execute("TRUNCATE place, area_code, batch_job_instance, batch_job_execution, batch_job_execution_params,"
+                + " batch_job_execution_context, batch_step_execution, batch_step_execution_context CASCADE");
+        api.requests.clear();
+        overviewPrefix = "overview";
+        api.handler = full(List.of(
+                List.of(place(1001, "11", "110", V1, null),
+                        place(1002, "😀".repeat(201), "a".repeat(200), "b".repeat(100), "41", "", V1, null,
+                                "https://example.com/" + "x".repeat(481))),
+                List.of(place(1003, "41", "360", V1, null),
+                        place(1004, "", "", V1, null))), 4);
+    }
+
+    /** areaBasedList2 는 pages 를 차례로 (numOfRows 보다 적게) 주고, 나머지는 정상 고정 응답. */
+    Function<Request, Reply> full(List<List<String>> pages, int totalCount) {
+        return request -> switch (request.operation()) {
+            case "ldongCode2" -> "Y".equals(request.param("lDongListYn"))
+                    ? ok(2, """
+                        {"item":[{"lDongRegnCd":"11","lDongRegnNm":"서울특별시","lDongSignguCd":"110",\
+                        "lDongSignguNm":"종로구","rnum":1},{"lDongRegnCd":"41","lDongRegnNm":"경기도",\
+                        "lDongSignguCd":"360","lDongSignguNm":"남양주시","rnum":2}]}""")
+                    // 1건이면 item 이 배열이 아니라 객체로 온다.
+                    : ok(1, "{\"item\":{\"rnum\":1,\"code\":\"11\",\"name\":\"서울특별시\"}}");
+            case "areaBasedList2" -> okList(totalCount, pages.get(request.pageNo() - 1));
+            case "areaBasedSyncList2" -> okList(0, List.of());
+            case "detailCommon2" -> "1003".equals(request.param("contentId"))
+                    ? okList(0, List.of())
+                    : okList(1, List.of("{\"contentid\":\"%s\",\"overview\":\"%s %s\"}"
+                            .formatted(request.param("contentId"), overviewPrefix, request.param("contentId"))));
+            default -> throw new IllegalStateException(request.operation());
+        };
+    }
+
+    @Test
+    void fullSyncLoadsAreaCodesPlacesAndOverviews(CapturedOutput output) throws Exception {
+        JobExecution execution = scheduler.launch().orElseThrow();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(execution.getJobParameters().getString("mode")).isEqualTo("FULL");
+        assertThat(jdbc.queryForList("SELECT area_code || '/' || sigungu_code || '/' || name FROM area_code"
+                + " ORDER BY area_code, sigungu_code", String.class))
+                .containsExactly("11/0/서울특별시", "11/110/종로구", "41/360/남양주시");
+
+        Map<String, Object> a = jdbc.queryForMap("SELECT * FROM place WHERE place_id = 1001");
+        assertThat(a).containsEntry("content_type_id", 12).containsEntry("title", "title 1001")
+                .containsEntry("addr", "addr1 1001").containsEntry("area_code", 11).containsEntry("sigungu_code", 110)
+                .containsEntry("thumbnail_url", "https://example.com/1001.jpg").containsEntry("is_visible", true)
+                .containsEntry("overview", "overview 1001");
+        assertThat(a.get("lat").toString()).isEqualTo("37.6475770");
+        assertThat(a.get("lng").toString()).isEqualTo("127.0155843");
+        assertThat(jdbc.queryForObject("SELECT source_modified_at = '2026-12-01T12:00:00+09:00' FROM place"
+                + " WHERE place_id = 1001", Boolean.class)).isTrue();
+
+        // 길이 초과: title · addr 는 code point 기준으로 자르고 thumbnail 은 버린다. 빈 시군구는 NULL.
+        Map<String, Object> b = jdbc.queryForMap("SELECT title, addr, thumbnail_url, sigungu_code,"
+                + " char_length(title) AS title_len, char_length(addr) AS addr_len FROM place WHERE place_id = 1002");
+        assertThat(b).containsEntry("title_len", 200).containsEntry("addr_len", 300)
+                .containsEntry("thumbnail_url", null).containsEntry("sigungu_code", null);
+        assertThat((String) b.get("title")).isEqualTo("😀".repeat(200));
+        assertThat((String) b.get("addr")).isEqualTo("a".repeat(200) + " " + "b".repeat(99));
+
+        // lDongRegnCd 가 빈 1004 는 건너뛰고, overview 가 없는 1003 은 "" 로 채운다.
+        assertThat(jdbc.queryForList("SELECT place_id FROM place ORDER BY place_id", Long.class))
+                .containsExactly(1001L, 1002L, 1003L);
+        assertThat(jdbc.queryForObject("SELECT overview FROM place WHERE place_id = 1003", String.class)).isEmpty();
+        StepExecution placeStep = step(execution, "placeStep");
+        assertThat(placeStep.getWriteCount()).isEqualTo(3);
+        assertThat(placeStep.getProcessSkipCount()).isEqualTo(1);
+        assertThat(output).contains("contentid=1004");
+
+        // 누적 건수가 totalCount 에 닿으면 멈춘다 (3페이지를 요청하지 않는다).
+        assertThat(api.requests("areaBasedList2")).extracting(Request::pageNo).containsExactly(1, 2);
+        assertThat(api.requests).allSatisfy(request -> {
+            assertThat(request.param("serviceKey")).isEqualTo(KEY);
+            assertThat(request.params()).containsEntry("MobileOS", "ETC").containsEntry("MobileApp", "TripAdvisor")
+                    .containsEntry("_type", "json").containsEntry("numOfRows", "1000");
+        });
+    }
+
+    @Test
+    void secondRunIsIncrementalFromLastCompletedPlaceStepDay() throws Exception {
+        assertThat(scheduler.launch().orElseThrow().getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        jdbc.update("UPDATE place SET review_count = 3, rating_sum = 12 WHERE place_id = 1001");
+        // 직전 완료 placeStep 을 이틀 전으로 옮긴다. Spring Batch 는 JVM 기본 시간대의 벽시계로 기록한다.
+        LocalDateTime lastStart = LocalDateTime.now().minusDays(2);
+        jdbc.update("UPDATE batch_step_execution SET start_time = ? WHERE step_name = 'placeStep'", lastStart);
+        LocalDate from = LocalDate.ofInstant(lastStart.atZone(ZoneId.systemDefault()).toInstant(), KST);
+        LocalDate today = LocalDate.now(KST);
+        String todayParam = today.format(DateTimeFormatter.BASIC_ISO_DATE);
+        api.requests.clear();
+        overviewPrefix = "v2";
+        Function<Request, Reply> base = api.handler;
+        api.handler = request -> "areaBasedSyncList2".equals(request.operation())
+                && todayParam.equals(request.param("modifiedtime"))
+                ? okList(2, List.of(place(1001, "11", "110", V2, "1"), place(1002, "41", "", V1, "0")))
+                : base.apply(request);
+
+        JobExecution execution = scheduler.launch().orElseThrow();
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(execution.getJobParameters().getString("mode")).isEqualTo("INCREMENTAL");
+        assertThat(api.requests("areaBasedList2")).isEmpty();
+        List<String> expectedDays = from.datesUntil(today.plusDays(1))
+                .map(d -> d.format(DateTimeFormatter.BASIC_ISO_DATE)).toList();
+        assertThat(expectedDays).hasSize(3);
+        assertThat(api.requests("areaBasedSyncList2")).extracting(r -> r.param("modifiedtime"))
+                .containsExactlyElementsOf(expectedDays);
+
+        Map<String, Object> a = jdbc.queryForMap("SELECT * FROM place WHERE place_id = 1001");
+        assertThat(a).containsEntry("review_count", 3).containsEntry("rating_sum", 12)
+                .containsEntry("overview", "v2 1001").containsEntry("is_visible", true);
+        // showflag 0 → 비공개. modifiedtime 이 같으니 overview 는 그대로 둔다.
+        Map<String, Object> b = jdbc.queryForMap("SELECT * FROM place WHERE place_id = 1002");
+        assertThat(b).containsEntry("is_visible", false).containsEntry("overview", "overview 1002");
+        assertThat(api.requests("detailCommon2")).extracting(r -> r.param("contentId")).containsExactly("1001");
+    }
+
+    @Test
+    void apiErrorsFailTheJobWithoutLeakingTheServiceKey(CapturedOutput output) throws Exception {
+        List<Reply> errors = List.of(
+                FakeTourApi.json(200, "{\"response\":{\"header\":{\"resultCode\":\"10\","
+                        + "\"resultMsg\":\"INVALID_REQUEST_PARAMETER_ERROR\"}}}"),
+                serviceError(403, "30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"),
+                new Reply(200, "text/xml;charset=UTF-8", """
+                        <OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>\
+                        <returnAuthMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</returnAuthMsg>\
+                        <returnReasonCode>22</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>"""),
+                // 응답 없이 끊기면 RestClient 예외 메시지에 요청 URL (키 포함) 이 담긴다.
+                new Reply(200, "application/json", null));
+        List<String> codes = new ArrayList<>();
+        for (Reply error : errors) {
+            api.handler = request -> error;
+            JobExecution execution = scheduler.launch().orElseThrow();
+
+            assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
+            assertThat(step(execution, "areaCodeStep").getStatus()).isEqualTo(BatchStatus.FAILED);
+            List<Throwable> failures = execution.getAllFailureExceptions();
+            assertThat(failures).isNotEmpty().allSatisfy(failure -> {
+                for (Throwable t = failure; t != null; t = t.getCause()) {
+                    assertThat(String.valueOf(t)).doesNotContain(KEY).doesNotContain(ENCODED_KEY);
+                }
+            });
+            assertThat(failures).hasAtLeastOneElementOfType(TourApiException.class);
+            failures.stream().filter(TourApiException.class::isInstance)
+                    .forEach(f -> codes.add(((TourApiException) f).code()));
+            assertThat(execution.getExitStatus().getExitDescription()).doesNotContain(KEY).doesNotContain(ENCODED_KEY);
+        }
+        assertThat(codes).containsExactly("10", "30", "22", null);
+        assertThat(api.requests).isNotEmpty()
+                .allSatisfy(request -> assertThat(request.param("serviceKey")).isEqualTo(KEY));
+        assertThat(output).doesNotContain(KEY).doesNotContain(ENCODED_KEY);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM batch_step_execution WHERE exit_message LIKE ?"
+                + " OR exit_message LIKE ?", Integer.class, "%" + KEY + "%", "%" + ENCODED_KEY + "%")).isZero();
+    }
+
+    @Test
+    void overviewQuotaFailureIsResumedByNextIncrementalRun() throws Exception {
+        List<String> places = LongStream.rangeClosed(2001, 2150).mapToObj(id -> place(id, "11", "110", V1, null))
+                .toList();
+        Function<Request, Reply> normal = full(List.of(places), places.size());
+        // 첫 묶음 (100건) 은 커밋되고 다음 묶음에서 한도 초과가 난다.
+        api.handler = request -> "detailCommon2".equals(request.operation())
+                && Long.parseLong(request.param("contentId")) > 2120
+                ? serviceError(200, "22", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR")
+                : normal.apply(request);
+
+        JobExecution first = scheduler.launch().orElseThrow();
+
+        assertThat(first.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(step(first, "placeStep").getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(step(first, "overviewStep").getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(first.getAllFailureExceptions()).anySatisfy(f ->
+                assertThat(f).isInstanceOfSatisfying(TourApiException.class, e -> assertThat(e.code()).isEqualTo("22")));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM place WHERE overview IS NOT NULL", Integer.class))
+                .isEqualTo(100);
+
+        api.requests.clear();
+        api.handler = normal;
+        JobExecution second = scheduler.launch().orElseThrow();
+
+        assertThat(second.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(second.getJobParameters().getString("mode")).isEqualTo("INCREMENTAL");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM place WHERE overview IS NULL", Integer.class)).isZero();
+        assertThat(api.requests("detailCommon2")).extracting(r -> Long.parseLong(r.param("contentId")))
+                .containsExactlyElementsOf(LongStream.rangeClosed(2101, 2150).boxed().toList());
+    }
+
+    private static StepExecution step(JobExecution execution, String name) {
+        return execution.getStepExecutions().stream().filter(s -> s.getStepName().equals(name)).findFirst()
+                .orElseThrow();
+    }
+}
