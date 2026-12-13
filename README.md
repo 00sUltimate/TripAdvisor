@@ -46,3 +46,20 @@ Docker 가 필요하다 (Testcontainers 가 PostgreSQL 과 Redis 를 띄운다).
 ## Java 버전 올리기
 1. `pom.xml` 의 `<java.version>` 을 바꾼다.
 2. `Dockerfile` 의 `ARG JAVA_VERSION` 을 같은 값으로 바꾼다 (테스트용 maven 컨테이너 태그도 맞춘다).
+
+## ECR 배포 (CD)
+
+`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 루트 `Dockerfile` 로 WAS 이미지를 빌드해 Amazon ECR 에 올린다. 배포 실행은 `concurrency` 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
+
+- **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
+- **리포 이름**: `tripadvisor/was-api`, 태그는 커밋 SHA 와 `latest` 둘 다. 이미지 URI 는 `<계정>.dkr.ecr.<리전>.amazonaws.com/tripadvisor/was-api:<태그>`. 워크플로는 리포를 만들지 않는다 (Terraform 이 미리 만든다).
+- **리포 태그 불변성은 MUTABLE** 이어야 한다. `latest` 를 매번 덮어쓰기 때문이다.
+- **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
+  - `ecr:GetAuthorizationToken` — 리소스 `*`
+  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 리소스 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/was-api`
+- **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다.
+- **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
+- 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다. ECS Fargate 태스크 정의의 `runtimePlatform` 은 `X86_64` 여야 한다.
+- 레지스트리 주소의 계정 ID 가 공개 저장소의 Actions 로그에 보인다. AWS 는 계정 ID 를 비밀로 보지 않는다.
+- CD 는 main 의 Test 를 기다리지 않는다. PR 단계의 Build · Test 통과가 머지 조건이다.
+- ECS 태스크 정의 갱신 · 서비스 재배포는 하지 않는다.
