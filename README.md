@@ -61,5 +61,6 @@ Docker 가 필요하다 (Testcontainers 가 PostgreSQL 과 Redis 를 띄운다).
 - **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
 - 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다. ECS Fargate 태스크 정의의 `runtimePlatform` 은 `X86_64` 여야 한다.
 - 레지스트리 주소의 계정 ID 가 공개 저장소의 Actions 로그에 보인다. AWS 는 계정 ID 를 비밀로 보지 않는다.
-- CD 는 main 의 Test 를 기다리지 않는다. PR 단계의 Build · Test 통과가 머지 조건이다.
+- CD 는 main 의 Test 를 기다리지 않는다. PR 단계의 Build · Test 통과가 머지 조건이다. 다만 룰셋이 머지 전 최신 main 반영을 강제하지 않으므로 (strict 꺼짐) 머지 결과 커밋 자체는 테스트를 거치지 않은 채 올라갈 수 있다.
+- 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다. Maven Central 일시 오류 (429 등) 로 빌드가 실패하면 재실행한다.
 - ECS 태스크 정의 갱신 · 서비스 재배포는 하지 않는다.
