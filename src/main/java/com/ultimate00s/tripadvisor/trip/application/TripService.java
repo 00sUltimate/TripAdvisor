@@ -46,7 +46,8 @@ public class TripService {
     }
 
     // 일정과 항목을 두 번에 읽으므로 같은 스냅숏을 보도록 REPEATABLE READ 로 읽는다.
-    @Transactional(readOnly = true)
+    // readOnly 로 두면 복제본의 옛 내용을 읽고, 그것을 편집해 PUT 하면 방금 추가한 항목이 지워진다. 그래서 주 DB 에서 읽는다.
+    @Transactional
     public PlanDetail get(Long planId, Long memberId) {
         // isolation 속성은 PgBouncer 에서 세션 설정이 새므로 쓰지 않는다 (D-015).
         // 트랜잭션 밖에서는 PostgreSQL 이 WARNING 만 남기고 효과가 없으므로 조용히 넘어가지 않게 한다.

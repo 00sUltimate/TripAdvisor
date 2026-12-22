@@ -35,7 +35,11 @@ Redis 에 접속할 수 없어도 앱은 캐시 없이 DB 로 조회한다 (fail
 
 운영에서 `DB_URL` 이 PgBouncer (transaction pooling) 를 가리키면 `DB_DIRECT_URL` 에 PgBouncer 가 아닌 PostgreSQL 직결 포트 주소를 반드시 준다. Spring Batch 가 JobExecution 을 만들 때 보내는 SERIALIZABLE 세션 설정이 PgBouncer 에서는 다른 클라이언트의 연결에 남기 때문이다.
 Flyway 와 Spring Batch 메타데이터만 이 직결 풀 (최대 2, 계정은 `DB_USERNAME` · `DB_PASSWORD`) 을 쓰고, 비워 두면 모두 `DB_URL` 하나로 동작한다.
-앱 연결은 `prepareThreshold=0` 을 설정으로 주므로 `DB_URL` 에 `prepareThreshold` 파라미터를 넣지 않는다 (URL 파라미터가 설정보다 우선한다).
+`DB_READ_URL` 에 읽기 복제본 주소 (PgBouncer 경유 가능, 계정은 `DB_URL` 과 같다) 를 주면 `@Transactional(readOnly = true)` 조회만 그 주소의 읽기 풀 (`read`) 로 가고, 쓰기 트랜잭션과 트랜잭션 밖의 쿼리는 `DB_URL` 로 간다. 비워 두면 모두 `DB_URL` 이다.
+일정 상세 (`GET /api/v1/plans/{id}`) 는 편집의 기준이라 주 노드에서 읽는다. 복제 지연으로 옛 내용을 받아 수정하면 방금 추가한 항목이 지워지기 때문이다. 그 밖의 readOnly 조회 (관광지 · 지역) 에는 복제 지연만큼 방금 쓴 데이터가 보이지 않을 수 있다.
+읽기 주소가 죽으면 readOnly 조회만 실패하고 (주 DB 로 자동 재시도하지 않는다) 기동 · 쓰기 · `/healthz` 는 동작한다. 실패하는 읽기는 요청당 약 1초를 기다린다 (PgBouncer 는 살아 있고 복제본만 죽었으면 이미 맺은 연결을 검사하는 처음 몇 건은 약 5초).
+그동안 요청 스레드를 잡으므로 읽기 부하가 매우 크면 (스레드 200개 / 대기 1초 = 초당 약 200건) 쓰기와 `/healthz` 도 밀린다.
+앱 연결은 `prepareThreshold=0` 을 설정으로 주므로 `DB_URL` · `DB_READ_URL` 에 `prepareThreshold` 파라미터를 넣지 않는다 (URL 파라미터가 설정보다 우선한다).
 
 ## 테스트
 Docker 가 필요하다 (Testcontainers 가 PostgreSQL 과 Redis 를 띄운다). JDK 27 환경에서:

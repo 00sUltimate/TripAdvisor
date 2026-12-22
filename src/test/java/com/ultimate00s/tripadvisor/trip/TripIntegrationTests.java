@@ -633,7 +633,8 @@ class TripIntegrationTests {
 
         service.get(planId, alice.id());
 
-        assertThat(seen).containsExactly("repeatable read", "on", "read committed");
+        // read_only 는 off 다. readOnly 로 두면 복제본으로 라우팅돼 편집 화면이 옛 내용을 받는다.
+        assertThat(seen).containsExactly("repeatable read", "off", "read committed");
     }
 
     private static PlanInput input(String title, LocalDate day, long... placeIds) {
