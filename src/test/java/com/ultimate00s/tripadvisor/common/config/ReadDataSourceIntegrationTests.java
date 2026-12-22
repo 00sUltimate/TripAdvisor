@@ -97,6 +97,8 @@ class ReadDataSourceIntegrationTests {
         assertThat(primaryDb.queryForList("SELECT plan_id FROM trip_plan", Long.class)).containsExactly(planId);
         assertThat(replicaDb.queryForObject("SELECT count(*) FROM trip_plan", Long.class)).isZero();
         assertThat(tripService.list(memberId)).hasSize(1);
+        // 상세는 편집의 기준이라 지연된 복제본을 읽으면 안 된다.
+        assertThat(tripService.get(planId, memberId).title()).isEqualTo("plan");
         // 쓰기 트랜잭션에 참여한 readOnly 조회는 방금 쓴 것을 봐야 하므로 주 DB 다.
         assertThat(new TransactionTemplate(transactionManager).<String>execute(status -> areaName()))
                 .isEqualTo("primary");
