@@ -2,6 +2,7 @@ package com.ultimate00s.tripadvisor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.zaxxer.hikari.HikariDataSource;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.postgresql.jdbc.PgConnection;
@@ -17,6 +18,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "JWT_SECRET=test-only-jwt-secret-0123456789abcdef",
         "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
+        "DB_READ_URL=",
         "app.place-sync.cron=-"})
 @Testcontainers
 class TripAdvisorApplicationTests {
@@ -37,6 +39,12 @@ class TripAdvisorApplicationTests {
         // V2 (Spring Batch 메타데이터) 가 실제로 적용됐는지 확인한다.
         assertThat(jdbc.queryForObject("select to_regclass('batch_job_instance')::text", String.class))
                 .isEqualTo("batch_job_instance");
+    }
+
+    // .env.example 처럼 DB_READ_URL 이 빈 값이면 라우팅 프록시 없이 풀 하나만 쓴다.
+    @Test
+    void blankReadUrlKeepsSinglePool() {
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
     }
 
     @Test
