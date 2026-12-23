@@ -33,6 +33,7 @@ public class ReadDataSourceConfig {
     static final String POOL_NAME = "read";
     private static final String READ_BEAN = "readDataSource";
     private static final long CONNECTION_TIMEOUT_MS = 1_000;
+    private static final long MAX_LIFETIME_MS = 300_000;
 
     // defaultCandidate = false: 기본 DataSource 자동 구성이 물러나지 않고, 한정자 없는 주입은 앱 DataSource 로 간다.
     // 앱 풀과 같은 hikari 설정 (prepareThreshold=0) 을 바인딩한다. 읽기 주소도 PgBouncer 를 거친다.
@@ -69,6 +70,8 @@ public class ReadDataSourceConfig {
                 read.setInitializationFailTimeout(-1);
                 // 실패하는 읽기가 이 시간만큼 요청 스레드를 잡는다. 기본 30초면 적은 읽기 부하로도 쓰기 · /healthz 가 밀린다.
                 read.setConnectionTimeout(CONNECTION_TIMEOUT_MS);
+                // Nginx 는 새 TCP 연결마다 복제본 · 주 DB 를 고르므로, 연결 수명이 복제본 기동 · 중단 뒤 읽기가 넘어가는 시간의 상한이다.
+                read.setMaxLifetime(MAX_LIFETIME_MS);
                 LazyConnectionDataSourceProxy routing = new LazyConnectionDataSourceProxy();
                 routing.setTargetDataSource((DataSource) bean);
                 routing.setReadOnlyDataSource(read);
