@@ -302,6 +302,31 @@ class TripIntegrationTests {
     }
 
     @Test
+    void listReturnsCoverImageOfFirstItemPlaceOrNull() throws Exception {
+        Member alice = member("alice");
+        long first = place(true);
+        long second = place(true);
+        long noPhoto = place(true);
+        jdbc.update("update place set thumbnail_url = 'https://img/first.jpg' where place_id = ?", first);
+        jdbc.update("update place set thumbnail_url = 'https://img/second.jpg' where place_id = ?", second);
+        // 요청에서 2일차를 먼저 넣어도 첫 항목은 1일차 1번이다.
+        long withPhoto = createdPlanId(create(alice, plan("photo", "2027-01-01", "2027-01-02",
+                day(2, second) + "," + day(1, first, second))));
+        long empty = createdPlanId(create(alice, plan("empty", "2027-01-01", "2027-01-01", "")));
+        long firstHasNone = createdPlanId(create(alice, plan("none", "2027-01-01", "2027-01-01",
+                day(1, noPhoto, second))));
+
+        String body = mockMvc.perform(auth(get(PLANS), alice)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(JsonPath.<List<String>>read(body, "$.items[?(@.planId==" + withPhoto + ")].coverImageUrl"))
+                .containsExactly("https://img/first.jpg");
+        assertThat(JsonPath.<List<String>>read(body, "$.items[?(@.planId==" + empty + ")].coverImageUrl"))
+                .containsExactly((String) null);
+        assertThat(JsonPath.<List<String>>read(body, "$.items[?(@.planId==" + firstHasNone + ")].coverImageUrl"))
+                .containsExactly((String) null);
+    }
+
+    @Test
     void getReturnsDetailOrNotFoundOrForbidden() throws Exception {
         Member alice = member("alice");
         long placeId = place(true, "Gyeongbokgung", null, null);
