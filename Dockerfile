@@ -6,7 +6,7 @@ WORKDIR /workspace
 # pom 과 wrapper 만 먼저 복사해 의존성 레이어를 캐시한다.
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
-RUN ./mvnw -B dependency:go-offline
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw && ./mvnw -B dependency:go-offline
 COPY src src
 RUN ./mvnw -B -DskipTests package \
     && java -Djarmode=tools -jar target/*.jar extract --layers --launcher --destination /workspace/extracted
