@@ -13,6 +13,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,6 +30,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "DB_READ_URL=jdbc:postgresql://localhost:1/none",
         // 앱 풀 설정 (여기서는 기본값과 같은 30초) 이 읽기 풀의 짧은 대기를 덮지 않아야 한다.
         "spring.datasource.hikari.connection-timeout=30000",
+        // 앱 풀의 수명 설정도 읽기 풀의 짧은 수명을 덮지 않아야 하고, 앱 풀에는 그대로 적용돼야 한다.
+        "spring.datasource.hikari.max-lifetime=1200000",
         "JWT_SECRET=test-only-jwt-secret-0123456789abcdef",
         "DATA_GO_KR_SERVICE_KEY=test-only-service-key",
         "app.place-sync.cron=-",
@@ -52,6 +55,9 @@ class ReadDataSourceDownTests {
     @Qualifier("readDataSource")
     HikariDataSource readDataSource;
 
+    @Autowired
+    DataSource appDataSource;
+
     @LocalServerPort
     int port;
 
@@ -62,6 +68,8 @@ class ReadDataSourceDownTests {
         // 대기 1초 한 번이다. 예외 변환기가 DB 종류를 알아내려고 죽은 풀에서 두 번 더 기다리면 3초가 된다.
         assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofMillis(2500));
         assertThat(readDataSource.getConnectionTimeout()).isEqualTo(1000);
+        assertThat(readDataSource.getMaxLifetime()).isEqualTo(300_000);
+        assertThat(appDataSource.unwrap(HikariDataSource.class).getMaxLifetime()).isEqualTo(1_200_000);
 
         Long memberId = memberService.register("read-down@example.com", "password-1", "tester", Role.USER).memberId();
         assertThat(memberService.get(memberId).email()).isEqualTo("read-down@example.com");
